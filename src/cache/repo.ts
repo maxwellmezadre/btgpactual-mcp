@@ -229,6 +229,22 @@ export function createCacheRepo(db: Database, now: () => number) {
       });
     },
 
+    /**
+     * After a walk through every page: rows dated inside the walked period that did not show are gone from the
+     * bank's screen. The bank rewrites old rows (a renamed counterparty), and such a row would otherwise stay
+     * next to its new version. Returns how many were dropped.
+     */
+    pruneStatementEntries(seen: Set<string>, from: string, to: string): number {
+      return inTx(db, () => {
+        const stale = (db.query("SELECT entry_id FROM statement_entries WHERE date >= ? AND date <= ?").all(from, to) as Array<{ entry_id: string }>)
+          .map((r) => r.entry_id)
+          .filter((id) => !seen.has(id));
+        const remove = db.query("DELETE FROM statement_entries WHERE entry_id = ?");
+        for (const id of stale) remove.run(id);
+        return stale.length;
+      });
+    },
+
     replaceInvoiceHolders(month: string, holders: HolderTotal[]): void {
       inTx(db, () => {
         db.query("DELETE FROM invoice_holders WHERE month = ?").run(month);

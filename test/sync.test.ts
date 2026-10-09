@@ -100,6 +100,31 @@ describe("sync", () => {
     expect(report.stats.statementEntries).toBe(8);
   });
 
+  test("a row the bank renamed replaces the old one: rows of the walked period that stopped showing are dropped", async () => {
+    let statement = HTML_BY_ROUTE["/conta-corrente"] as string;
+    const { ctx } = wire({
+      render: async (path) => ({ url: path, title: "", html: path === "/conta-corrente" ? statement : (HTML_BY_ROUTE[path] ?? "") }),
+    });
+    await runSync(ctx);
+    statement = statement.replace(/LOJA OMEGA/g, "LOJA RENOMEADA");
+    const report = await runSync(ctx);
+    expect(report.steps.find((s) => s.step === "statement_page")?.detail).toContain("(2 nova(s), 2 removida(s))");
+    expect(report.stats.statementEntries).toBe(4);
+    const names = ctx.cache().listStatement({}).rows.map((r) => r.counterparty);
+    expect(names.filter((n) => n === "LOJA RENOMEADA")).toHaveLength(2);
+    expect(names).not.toContain("LOJA OMEGA");
+  });
+
+  test("a walk that stops halfway drops nothing", async () => {
+    const stops = { value: false };
+    const { ctx } = wire({}, { statementPages: 2, statementStops: stops });
+    await runSync(ctx);
+    stops.value = true;
+    const report = await runSync(ctx);
+    expect(report.steps.find((s) => s.step === "statement_page")).toMatchObject({ ok: false });
+    expect(report.stats.statementEntries).toBe(8);
+  });
+
   test("an expired session stops the whole sync", async () => {
     const { ctx } = wire({
       apiGet: async () => {

@@ -230,6 +230,7 @@ export async function runSync(ctx: Ctx, opts: SyncOptions = {}): Promise<SyncRep
       await step(steps, "statement_page", async () => {
         const first = await client.render(STATEMENT.route, { readySelector: STATEMENT.ready, settleMs: 1000 });
         let { screen, added } = ingestStatementPage(repo, first.html, now(), 1);
+        const seen = [...screen.entries];
         let read = screen.entries.length;
         let page = 1;
         while (screen.page && screen.page.to < screen.page.total && page < MAX_STATEMENT_PAGES) {
@@ -245,12 +246,19 @@ export async function runSync(ctx: Ctx, opts: SyncOptions = {}): Promise<SyncRep
             screen = result.screen;
             added += result.added;
             read += screen.entries.length;
+            seen.push(...screen.entries);
           } catch (error) {
             if (fatal(error)) throw error;
             throw new Error(`parou na página ${page + 1} (${read} linha(s) já salvas): ${message(error)}`);
           }
         }
-        return `${read} linha(s) em ${page} página(s) (${added} nova(s)), ${screen.page?.total ?? "?"} no período`;
+        // Only a walk that reached the last page knows what left the screen.
+        const dates = seen.map((e) => e.date).filter((d): d is string => d !== null).sort();
+        const complete = screen.page !== null && screen.page.to >= screen.page.total;
+        const removed = complete && dates.length > 0
+          ? repo.pruneStatementEntries(new Set(seen.map((e) => e.id)), dates[0] as string, dates[dates.length - 1] as string)
+          : 0;
+        return `${read} linha(s) em ${page} página(s) (${added} nova(s)${removed > 0 ? `, ${removed} removida(s)` : ""}), ${screen.page?.total ?? "?"} no período`;
       });
     },
   };

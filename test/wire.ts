@@ -100,6 +100,8 @@ export function statementPages(): { first: string; second: string } {
 export type FakeOptions = {
   /** Serve a two-page statement. */
   statementPages?: 1 | 2;
+  /** While `value` is true, the statement's next page fails to load. */
+  statementStops?: { value: boolean };
   /** Click on month X but the screen confirms month Y. */
   wrongMonth?: Record<string, string>;
   /** Full invoice ids that are NOT consecutive: id N shows month(N) shifted by this. */
@@ -129,7 +131,10 @@ function fakeClient(calls: Calls, over: Partial<BrowserClient> = {}, opts: FakeO
       calls.interact.push(options.label);
       const month = /^a fatura de (.+)$/.exec(options.label)?.[1];
       if (month) return { url: "/cartoes", title: "", html: cardsAfterClick(month, opts.wrongMonth?.[month] ?? month) };
-      if (options.label === "a próxima página do extrato") return { url: "/conta-corrente", title: "", html: statementPages().second };
+      if (options.label === "a próxima página do extrato") {
+        if (opts.statementStops?.value) throw new Error("a página não carregou");
+        return { url: "/conta-corrente", title: "", html: statementPages().second };
+      }
       const url = `/cartoes/fatura-completa/${ANCHOR_ID}`;
       if (options.label === "a fatura completa") return { url, title: "", html: fullInvoiceHtml("2026-10", { nextPage: opts.fullPages === 2 }) };
       if (options.label === "a próxima página da fatura") return { url, title: "", html: fullInvoiceHtml("2026-10").replace("Padaria Exemplo", "Padaria Segunda Pagina") };
