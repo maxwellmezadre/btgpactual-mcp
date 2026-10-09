@@ -16,15 +16,22 @@ function stubBridge(over: Partial<Bridge> = {}): Bridge {
   };
 }
 
-function wire(bridge: Bridge, random = () => 0) {
+function wire(bridge: Bridge, random = () => 0, callTimeoutMs?: number) {
   const clock = fakeClock();
   const cooldown = memoryCooldown();
   const client = createBrowserClient(
-    { bridge, minIntervalMs: 1500, jitterMs: 1500, log: silentLogger(), cooldown },
+    { bridge, minIntervalMs: 1500, jitterMs: 1500, log: silentLogger(), cooldown, ...(callTimeoutMs ? { callTimeoutMs } : {}) },
     { sleep: clock.sleep, now: clock.now, random },
   );
   return { client, clock, cooldown };
 }
+
+/** A bridge call that never settles: a fetch left hanging after the Mac slept. */
+const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+/** Fails the test instead of hanging the whole run when the queue stays blocked. */
+const within = <T>(p: Promise<T>, ms = 1000): Promise<T> =>
+  Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms))]);
 
 describe("browser client", () => {
   test("backoff grows and caps", () => {
@@ -98,6 +105,38 @@ describe("browser client", () => {
     const { client } = wire(bridge);
     await expect(client.interact({ locate: "", done: "", label: "próximo" })).rejects.toThrow(HttpError);
     expect(n).toBe(1);
+  });
+
+  test("a call that never answers fails as transient, drops the browser each time, and frees the queue", async () => {
+    let n = 0;
+    let closes = 0;
+    const bridge = stubBridge({
+      apiGet: (path) => (n++ < 3 ? never() : Promise.resolve({ status: 200, url: path, body: "ok" })),
+      close: async () => {
+        closes += 1;
+      },
+    });
+    const { client } = wire(bridge, () => 0, 20);
+    const stuck = client.apiGet("/stuck");
+    const next = client.apiGet("/next");
+    await expect(within(stuck)).rejects.toThrow(/não respondeu/);
+    expect((await within(next)).body).toBe("ok");
+    expect(n).toBe(4);
+    expect(closes).toBe(3);
+  });
+
+  test("a click that never answers fails once (never retried) and frees the queue", async () => {
+    let n = 0;
+    const bridge = stubBridge({
+      interact: () => {
+        n++;
+        return never();
+      },
+    });
+    const { client } = wire(bridge, () => 0, 20);
+    await expect(within(client.interact({ locate: "", done: "", label: "próximo" }))).rejects.toThrow(HttpError);
+    expect(n).toBe(1);
+    expect((await within(client.apiGet("/after"))).status).toBe(200);
   });
 
   test("a challenge trips the breaker and persists a cooldown", async () => {

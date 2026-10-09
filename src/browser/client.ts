@@ -14,6 +14,8 @@ export const BACKOFF_BASE_MS = 20_000;
 export const BACKOFF_MAX_MS = 5 * 60_000;
 export const MAX_ATTEMPTS = 3;
 export const COOLDOWN_MS = 30 * 60_000;
+/** Longest a single call may take: a cold render is launch + page load + paint, well under this. */
+export const CALL_TIMEOUT_MS = 3 * 60_000;
 
 export const CAPTCHA_MESSAGE =
   "O BTG exigiu verificação adicional. Abra app.btgpactual.com no seu navegador, " +
@@ -42,6 +44,8 @@ export type ClientOptions = {
   jitterMs: number;
   log: Logger;
   cooldown?: CooldownStore;
+  /** Default CALL_TIMEOUT_MS; tests shorten it. */
+  callTimeoutMs?: number;
 };
 
 export type ClientDeps = {
@@ -110,11 +114,33 @@ export function createBrowserClient(opts: ClientOptions, deps: ClientDeps = {}):
     lastCallAt = now();
   }
 
+  /**
+   * A call that never settles (an in-page fetch left hanging after the Mac slept) would hold the
+   * serial queue, and every later call, forever. Past the limit it fails as a transient network
+   * error, and the browser is dropped so the next try starts on a fresh page.
+   */
+  async function bounded<T>(label: string, fn: () => Promise<T>): Promise<T> {
+    const limit = opts.callTimeoutMs ?? CALL_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        log.warn(`${label} did not answer in ${Math.round(limit / 1000)}s; dropping the browser`);
+        void bridge.close().catch(() => undefined);
+        reject(new HttpError(0, `O BTG não respondeu em ${Math.round(limit / 1000)} s (${label}).`));
+      }, limit);
+    });
+    try {
+      return await Promise.race([fn(), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function attempt<T>(label: string, fn: () => Promise<T>): Promise<T> {
     for (let n = 1; ; n += 1) {
       await gap();
       try {
-        const result = await fn();
+        const result = await bounded(label, fn);
         calls += 1;
         return result;
       } catch (error) {
@@ -149,7 +175,7 @@ export function createBrowserClient(opts: ClientOptions, deps: ClientDeps = {}):
         assertUsable();
         await gap();
         try {
-          const result = await bridge.interact(options);
+          const result = await bounded(options.label, () => bridge.interact(options));
           calls += 1;
           return result;
         } catch (error) {
