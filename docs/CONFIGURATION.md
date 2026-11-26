@@ -16,6 +16,8 @@ inválidos são reportados todos de uma vez, na partida.
 | `BTG_BROWSER_CHANNEL` | `chrome` | `chrome`, `chromium` ou `msedge` |
 | `BTG_CHROME_PATH` | Chrome do sistema | Executável aberto pelo `login` |
 | `BTG_DEBUG_PORT` | `9222` | Porta de depuração local, aberta só durante o `login` |
+| `BTG_LOGIN_BROWSER` | `nook` se `/Applications/Nook.app` existe, senão `chrome` | `chrome` abre uma janela do Chrome; `nook` usa uma aba do espaço Agent do Nook |
+| `BTG_BROWSER_ENGINE` | `webkit` com login no Nook, senão `chromium` | Motor do navegador de leitura: `chromium` ou `webkit`. A sessão tem que ser lida pelo motor que a criou |
 | `BTG_HEADLESS` | `1` | `0` mostra a janela do navegador de leitura |
 | `BTG_MIN_INTERVAL_MS` | `1500` | Intervalo mínimo entre chamadas ao BTG |
 | `BTG_JITTER_MS` | `1500` | Variação aleatória somada ao intervalo |

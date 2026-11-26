@@ -1,4 +1,4 @@
-import type { BrowserChannel } from "../config.js";
+import type { BrowserChannel, BrowserEngine } from "../config.js";
 import type { CookieRecord } from "../session/snapshot.js";
 
 // The smallest slice of Playwright this project uses. Declaring it here instead
@@ -53,6 +53,8 @@ export type BrowserContextLike = {
 
 export type LaunchOptions = {
   channel: BrowserChannel;
+  /** Defaults to chromium. */
+  engine?: BrowserEngine;
   profileDir: string;
   headless: boolean;
   /** The UA captured at login; never let headless Chrome announce itself. */

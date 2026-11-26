@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { Type } from "@sinclair/typebox";
 import { parseCardsScreen } from "../btg/banking/cards.js";
 import { CARDS } from "../btg/banking/selectors.js";
@@ -5,6 +6,7 @@ import { parseHome } from "../btg/investments/home.js";
 import { HOME } from "../btg/paths.js";
 import { PARSER_VERSION, type SnapshotKind } from "../cache/repo.js";
 import { resolveChrome } from "../session/chrome.js";
+import { NOOK_SETUP_HINT, nookTokenPath } from "../session/nook.js";
 import { presentMarkers } from "../session/snapshot.js";
 import { defineTool } from "./define.js";
 
@@ -62,16 +64,36 @@ export const doctor = defineTool({
     }
 
     try {
-      await import("playwright-core");
-      const chrome = resolveChrome(ctx.config.browserChannel, ctx.config.chromePath);
-      checks.push({
-        name: "browser",
-        ok: chrome !== null,
-        detail: chrome ?? `${ctx.config.browserChannel} não encontrado`,
-        ...(chrome ? {} : { hint: "Instale o Google Chrome ou defina BTG_CHROME_PATH." }),
-      });
+      const { webkit } = await import("playwright-core");
+      if (ctx.config.browserEngine === "webkit") {
+        const binary = webkit.executablePath();
+        const ok = existsSync(binary);
+        checks.push({
+          name: "browser",
+          ok,
+          detail: ok ? `WebKit ${binary}` : "WebKit do Playwright não instalado",
+          ...(ok ? {} : { hint: "Rode `bunx playwright-core install webkit` (ou `bun run setup`)." }),
+        });
+      } else {
+        const chrome = resolveChrome(ctx.config.browserChannel, ctx.config.chromePath);
+        checks.push({
+          name: "browser",
+          ok: chrome !== null,
+          detail: chrome ?? `${ctx.config.browserChannel} não encontrado`,
+          ...(chrome ? {} : { hint: "Instale o Google Chrome ou defina BTG_CHROME_PATH." }),
+        });
+      }
     } catch (error) {
       checks.push({ name: "browser", ok: false, detail: `playwright-core indisponível: ${msg(error)}` });
+    }
+    if (ctx.config.loginBrowser === "nook") {
+      const ok = existsSync(nookTokenPath());
+      checks.push({
+        name: "nook",
+        ok,
+        detail: ok ? "servidor de controle do Nook configurado" : "servidor de controle do Nook nunca foi ligado",
+        ...(ok ? {} : { hint: NOOK_SETUP_HINT }),
+      });
     }
 
     if (!args.deep || !sessionOk) {

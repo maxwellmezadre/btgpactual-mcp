@@ -12,7 +12,7 @@ const OK: AttachResult = { markers: ["_a"], account: "123456", cookies: 3, userA
 
 function wire(opts: { portUp?: boolean; portComesUpAfter?: number; attachFailures?: number; attachError?: Error } = {}) {
   const clock = fakeClock();
-  const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-login-test" }), {
+  const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-login-test" }, false), {
     now: clock.now,
     session: createMemorySessionStore(null),
     log: silentLogger(),

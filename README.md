@@ -140,6 +140,8 @@ Todas opcionais.
 | `BTG_ACCOUNT` | descoberta sozinha | Número da conta de investimento |
 | `BTG_HEADLESS` | `1` | `0` mostra a janela do navegador de leitura |
 | `BTG_CHROME_PATH` | Chrome do sistema | Executável usado pelo `login` |
+| `BTG_LOGIN_BROWSER` | `nook` com o Nook instalado, senão `chrome` | Onde você faz o `login` ([docs/LOGIN.md](docs/LOGIN.md)) |
+| `BTG_BROWSER_ENGINE` | `webkit` com login no Nook, senão `chromium` | Motor do navegador de leitura |
 
 A tabela completa está em [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 

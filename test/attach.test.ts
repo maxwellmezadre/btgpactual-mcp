@@ -57,7 +57,7 @@ function fakeCdp(scenario: Scenario = {}) {
 
 function wire() {
   const session = createMemorySessionStore(null);
-  const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }), {
+  const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }, false), {
     now: fakeClock().now,
     session,
     log: silentLogger(),
@@ -133,7 +133,7 @@ describe("attach login (raw CDP)", () => {
 describe("attach login: login screen", () => {
   test("tab still on a sign-in route -> LoginError (keep waiting)", async () => {
     const session = createMemorySessionStore(null);
-    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }), { session, log: silentLogger() });
+    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }, false), { session, log: silentLogger() });
     const deps = {
       listTargets: async () => [{ ...homeTarget, url: `${BTG}/login` }],
       openSession: async (): Promise<CdpSession> => {
@@ -147,7 +147,7 @@ describe("attach login: login screen", () => {
 describe("attach login: tab not readable yet", () => {
   test("SecurityError while reading storage -> LoginError (login keeps waiting), socket closed", async () => {
     const session = createMemorySessionStore(null);
-    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }), { session, log: silentLogger() });
+    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }, false), { session, log: silentLogger() });
     let closed = 0;
     const deps = {
       listTargets: async () => [homeTarget],
@@ -168,7 +168,7 @@ describe("attach login: tab not readable yet", () => {
   });
 
   test("a failure while SAVING is not swallowed", async () => {
-    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }), {
+    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }, false), {
       session: {
         ...createMemorySessionStore(null),
         save: () => {
@@ -185,7 +185,7 @@ describe("attach login: tab not readable yet", () => {
 describe("attach login: the snapshot must work before it is saved", () => {
   test("verification not ready -> LoginError, nothing saved", async () => {
     const session = createMemorySessionStore(null);
-    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }), { session, log: silentLogger() });
+    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }, false), { session, log: silentLogger() });
     const cdp = fakeCdp({ dump: { storage: { _a: "tok-abcdefgh" }, local: {} } });
     const deps = {
       ...cdp.deps,
@@ -199,7 +199,7 @@ describe("attach login: the snapshot must work before it is saved", () => {
 
   test("a challenge during verification is not swallowed", async () => {
     const session = createMemorySessionStore(null);
-    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }), { session, log: silentLogger() });
+    const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-attach" }, false), { session, log: silentLogger() });
     const cdp = fakeCdp({ dump: { storage: { _a: "tok-abcdefgh" }, local: {} } });
     const deps = {
       ...cdp.deps,

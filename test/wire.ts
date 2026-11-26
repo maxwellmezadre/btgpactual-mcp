@@ -154,7 +154,7 @@ function fakeClient(calls: Calls, over: Partial<BrowserClient> = {}, opts: FakeO
 export function wireSync(over: Partial<BrowserClient> = {}, opts: FakeOptions = {}) {
   const calls: Calls = { api: [], render: [], interact: [] };
   const exportDir = mkdtempSync(join(tmpdir(), "btg-export-"));
-  const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-sync-test", BTG_EXPORT_DIR: exportDir }), {
+  const ctx = createContext(loadConfig({ BTG_CONFIG_DIR: "/tmp/btg-sync-test", BTG_EXPORT_DIR: exportDir }, false), {
     db: openCache(":memory:"),
     session: createMemorySessionStore(null),
     log: silentLogger(),

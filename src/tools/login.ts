@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import { runAttachLogin } from "../session/attach.js";
 import { runLogin } from "../session/login.js";
+import { runNookLogin } from "../session/nook.js";
 import { defineTool } from "./define.js";
 
 // Saves the BTG session. The human always does the login (password,
@@ -10,10 +11,11 @@ import { defineTool } from "./define.js";
 export const login = defineTool({
   name: "login",
   description:
-    "Salva a sessão do BTG. Abre uma janela dedicada do Google Chrome no app, espera você fazer o " +
-    "login (senha, \"não sou robô\", verificação em duas etapas) e escolher a conta, guarda a sessão " +
-    "cifrada e fecha a janela. Nada da senha ou do MFA é automatizado. Abre uma janela: rode no seu " +
-    "computador. Use quando `auth_status` disser que não há sessão ou que ela expirou.",
+    "Salva a sessão do BTG. Abre o app numa janela dedicada do Google Chrome, ou, com " +
+    "BTG_LOGIN_BROWSER=nook, numa aba do espaço Agent do Nook; espera você fazer o login (senha, " +
+    "\"não sou robô\", verificação em duas etapas) e escolher a conta, e guarda a sessão cifrada. " +
+    "Nada da senha ou do MFA é automatizado. Rode no seu computador. Use quando `auth_status` disser " +
+    "que não há sessão ou que ela expirou.",
   readOnly: false,
   input: Type.Object({
     attach: Type.Optional(
@@ -37,6 +39,9 @@ export const login = defineTool({
     // login check needs); the next read must start from the new one.
     await ctx.client().close();
     if (args.attach) return runAttachLogin(ctx, args.endpoint ? { endpoint: args.endpoint } : {});
+    if (ctx.config.loginBrowser === "nook") {
+      return runNookLogin(ctx, args.timeout_seconds ? { timeoutMs: args.timeout_seconds * 1000 } : {});
+    }
     return runLogin(ctx, {
       ...(args.timeout_seconds ? { timeoutMs: args.timeout_seconds * 1000 } : {}),
       ...(args.fresh ? { fresh: true } : {}),

@@ -9,6 +9,7 @@ const baseConfig = {
   account: undefined as string | undefined,
   baseUrl: "https://app.btgpactual.com",
   browserChannel: "chrome" as const,
+  browserEngine: "chromium" as const,
   browserProfileDir: "/tmp/profile",
   headless: true,
   locale: "pt-BR",
@@ -157,6 +158,16 @@ describe("bridge", () => {
     expect(fake.clicks).toEqual([[10, 20]]);
     expect(fake.annotated).toBe(1);
     expect(result.html).toBe("<p>depois</p>");
+  });
+
+  test("interact waits for a target still moving after the scroll and clicks where it settles", async () => {
+    // Measured in WebKit: the statement pager slid 125 px after scrollIntoView.
+    const positions = [{ x: 10, y: 673 }, { x: 10, y: 760 }, { x: 10, y: 798 }];
+    let calls = 0;
+    const { bridge, fake } = wire({ locate: () => positions[Math.min(calls++, positions.length - 1)] ?? null });
+    await bridge.render("/conta-corrente", { readySelector: ".x" });
+    await bridge.interact({ locate: "/*locate*/", done: "/*done*/", label: "a próxima página" });
+    expect(fake.clicks).toEqual([[10, 798]]);
   });
 
   test("interact types after the click when asked (search boxes)", async () => {

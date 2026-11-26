@@ -82,6 +82,10 @@ export type Bridge = {
   close(): Promise<void>;
 };
 
+/** Re-locate a click target until it stops moving: up to 6 × 250 ms. */
+const LOCATE_SETTLE_MS = 250;
+const LOCATE_SETTLE_TRIES = 6;
+
 export type BridgeOptions = {
   session: SessionStore;
   launch: LaunchBrowser;
@@ -90,6 +94,7 @@ export type BridgeOptions = {
     | "account"
     | "baseUrl"
     | "browserChannel"
+    | "browserEngine"
     | "browserProfileDir"
     | "headless"
     | "locale"
@@ -162,6 +167,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
     log.info(`starting ${config.headless ? "headless" : "windowed"} browser for BTG`);
     const launched = await opts.launch({
       channel: config.browserChannel,
+      engine: config.browserEngine,
       profileDir: config.browserProfileDir,
       headless: config.headless,
       userAgent: data.userAgent,
@@ -310,7 +316,17 @@ export function createBridge(opts: BridgeOptions): Bridge {
     const current = page;
     if (!current) throw new BankingRenderError(`Nenhuma tela aberta para clicar em ${options.label}.`);
     if (!current.mouse) throw new BankingRenderError("O navegador não expõe o mouse.");
-    const point = (await current.evaluate(options.locate)) as { x: number; y: number } | null;
+    type Point = { x: number; y: number } | null;
+    let point = (await current.evaluate(options.locate)) as Point;
+    // The layout can still shift after `locate` scrolls the target into view
+    // (measured in WebKit: the statement pager moved 125 px), and a click on the
+    // stale point lands on the table. Locate again until the point holds still.
+    for (let i = 0; point && i < LOCATE_SETTLE_TRIES; i++) {
+      await sleep(LOCATE_SETTLE_MS);
+      const again = (await current.evaluate(options.locate)) as Point;
+      if (again && Math.abs(again.x - point.x) < 1 && Math.abs(again.y - point.y) < 1) break;
+      point = again;
+    }
     if (!point) throw new BankingRenderError(`Não encontrei ${options.label} na tela.`);
     await current.mouse.move(point.x, point.y);
     await current.mouse.click(point.x, point.y);
