@@ -32,28 +32,6 @@ A porta de depuração só fica aberta enquanto a janela existe. Ela é ligada s
 `--remote-allow-origins`: a ferramenta não precisa disso, e essa opção deixaria
 qualquer página web aberta na máquina ler a sessão.
 
-## Logando pelo Nook
-
-Com o Nook instalado em `/Applications`, o `login` usa o Nook e as leituras usam
-o WebKit, tanto no CLI quanto no MCP, sem variável nenhuma. `BTG_LOGIN_BROWSER=chrome`
-volta para a janela do Chrome. O `login` então:
-
-1. No Nook, ligue **Ajustes → Developer → Developer Mode** e **Browser Control
-   Server**. O servidor de controle escuta só em `127.0.0.1:47823` e exige o
-   token de `~/Library/Application Support/com.gstudios.nook/dev-mcp-token`.
-2. `btgpactual login` abre o BTG numa aba do espaço **Agent** do Nook, que usa
-   os mesmos logins do espaço que você tinha aberto, e traz o Nook para frente.
-3. Abra o espaço Agent na barra lateral e faça o login como sempre. A cada 2
-   segundos a ferramenta lê o `sessionStorage` daquela aba. Os cookies vêm do
-   arquivo do Nook no disco.
-4. Na tela inicial, ela copia e testa a sessão num WebKit headless do
-   Playwright, o mesmo motor do Nook e do Safari.
-
-O login precisa acontecer na aba do Agent: o `sessionStorage` é de uma aba só,
-e é nele que o BTG guarda o token. Com o servidor de controle ligado, qualquer
-programa local que leia o token pode controlar as abas do Agent, que usam os
-seus logins. Desligue no Nook quando não quiser isso.
-
 ## Usando um Chrome que você já abriu
 
 ```sh

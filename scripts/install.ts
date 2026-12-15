@@ -9,7 +9,7 @@ import pkg from "../package.json" with { type: "json" };
 // Code's USER scope (an absolute path, because MCP clients do not inherit the
 // shell PATH), and install the Skill. Idempotent: run it again to update.
 //
-// Usage: bun run setup [--prefix=~/.local/bin] [--skip-build] [--dry-run] [--login-browser=chrome|nook]
+// Usage: bun run setup [--prefix=~/.local/bin] [--skip-build] [--dry-run]
 
 const NAME = "btgpactual";
 const ROOT = join(import.meta.dir, "..");
@@ -28,8 +28,6 @@ const BIN = join(PREFIX, NAME);
 const CLAUDE_JSON = join(homedir(), ".claude.json");
 const SKILL_DIR = join(homedir(), ".claude", "skills", `${NAME}-mcp`);
 const dry = flag("dry-run");
-// No flag: Nook when it is installed (login in its Agent space, reads in WebKit), else Chrome.
-const loginBrowser = option("login-browser") ?? (existsSync("/Applications/Nook.app") ? "nook" : "chrome");
 
 const step = (message: string): void => console.error(`\n${message}`);
 const ok = (message: string): void => console.error(`  ok  ${message}${dry ? " (dry-run)" : ""}`);
@@ -49,9 +47,7 @@ function registerMcp(): void {
     ? (JSON.parse(readFileSync(CLAUDE_JSON, "utf8")) as Record<string, unknown>)
     : {};
   const servers = (config.mcpServers ?? {}) as Record<string, unknown>;
-  // A Nook login mints a WebKit session, so the reading browser must be WebKit too.
-  const env: Record<string, string> =
-    loginBrowser === "nook" ? { BTG_LOGIN_BROWSER: "nook", BTG_BROWSER_ENGINE: "webkit" } : {};
+  const env: Record<string, string> = {};
   servers[NAME] = { type: "stdio", command: BIN, args: ["mcp"], env };
   config.mcpServers = servers;
 
@@ -65,7 +61,7 @@ function registerMcp(): void {
   }
 
   if (!dry) writeFileSync(CLAUDE_JSON, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  ok(`mcpServers.${NAME} -> ${BIN} mcp${loginBrowser === "nook" ? " (login no Nook, leituras no WebKit)" : ""}`);
+  ok(`mcpServers.${NAME} -> ${BIN} mcp`);
   if (shadowed > 0) ok(`${shadowed} entrada(s) por projeto removida(s)`);
 }
 
@@ -100,12 +96,7 @@ async function main(): Promise<void> {
   }
 
   step("3/4 registrando o servidor MCP no escopo de usuário");
-  if (!["chrome", "nook"].includes(loginBrowser)) throw new Error(`--login-browser deve ser chrome|nook, veio "${loginBrowser}"`);
   registerMcp();
-  if (loginBrowser === "nook") {
-    if (!dry) await sh(["bun", "x", "playwright-core", "install", "webkit"]);
-    ok("WebKit do Playwright (navegador de leitura)");
-  }
 
   step("4/4 instalando a Skill");
   if (!dry) mkdirSync(SKILL_DIR, { recursive: true });

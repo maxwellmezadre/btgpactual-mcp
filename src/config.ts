@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Static, Type } from "@sinclair/typebox";
@@ -11,13 +10,6 @@ import { Value } from "@sinclair/typebox/value";
 
 export const BROWSER_CHANNELS = ["chrome", "chromium", "msedge"] as const;
 export type BrowserChannel = (typeof BROWSER_CHANNELS)[number];
-/** Engine of the headless reading browser: Chrome-family, or WebKit (Safari, Nook). */
-export const BROWSER_ENGINES = ["chromium", "webkit"] as const;
-export type BrowserEngine = (typeof BROWSER_ENGINES)[number];
-/** Where the human logs in: a dedicated Chrome window, or a tab of Nook's Agent space. */
-export const LOGIN_BROWSERS = ["chrome", "nook"] as const;
-export type LoginBrowser = (typeof LOGIN_BROWSERS)[number];
-export const NOOK_APP = "/Applications/Nook.app";
 
 export const DEFAULT_BASE_URL = "https://app.btgpactual.com";
 export const SESSION_KEY_BYTES = 32;
@@ -54,9 +46,6 @@ export const ConfigSchema = Type.Object({
     Type.Literal("chromium"),
     Type.Literal("msedge"),
   ]),
-  /** The session must be read by the engine that minted it: WebKit for a Nook login. Default follows loginBrowser. */
-  browserEngine: Type.Union([Type.Literal("chromium"), Type.Literal("webkit")]),
-  loginBrowser: Type.Union([Type.Literal("chrome"), Type.Literal("nook")]),
   /** Data reads run headless; `false` shows the window (debugging, WAF/MFA). */
   headless: Type.Boolean(),
   /** Minimum gap between two network calls (plus random jitter). */
@@ -169,21 +158,8 @@ function readUrl(problems: string[], env: Env, key: string, fallback: string): s
  * required: a missing session fails at call time with an actionable
  * `AuthError`, not at boot.
  */
-/**
- * `nookInstalled` picks the defaults: with Nook on the machine, the CLI and the
- * MCP server both log in there and read with WebKit, the engine that minted the
- * session, without needing BTG_LOGIN_BROWSER in every shell.
- */
-export function loadConfig(env: Env = process.env, nookInstalled = existsSync(NOOK_APP)): Config {
+export function loadConfig(env: Env = process.env): Config {
   const problems: string[] = [];
-  const loginBrowser = readEnum(problems, env, "BTG_LOGIN_BROWSER", LOGIN_BROWSERS, nookInstalled ? "nook" : "chrome") as LoginBrowser;
-  const browserEngine = readEnum(
-    problems,
-    env,
-    "BTG_BROWSER_ENGINE",
-    BROWSER_ENGINES,
-    loginBrowser === "nook" ? "webkit" : "chromium",
-  ) as BrowserEngine;
 
   const configDir = expandHome(
     readOptional(env, "BTG_CONFIG_DIR") ?? join(homedir(), ".config", "btgpactual-mcp"),
@@ -194,8 +170,7 @@ export function loadConfig(env: Env = process.env, nookInstalled = existsSync(NO
     sessionPath: join(configDir, "session.enc"),
     keyPath: join(configDir, "session.key"),
     dbPath: join(configDir, "cache.db"),
-    // A Chrome profile and a WebKit profile cannot share a directory.
-    browserProfileDir: join(configDir, browserEngine === "webkit" ? "browser-profile-webkit" : "browser-profile"),
+    browserProfileDir: join(configDir, "browser-profile"),
     loginProfileDir: join(configDir, "login-chrome"),
     chromePath: readOptional(env, "BTG_CHROME_PATH"),
     debugPort: readInt(problems, env, "BTG_DEBUG_PORT", 9222, 1024),
@@ -214,8 +189,6 @@ export function loadConfig(env: Env = process.env, nookInstalled = existsSync(NO
       BROWSER_CHANNELS,
       "chrome",
     ) as BrowserChannel,
-    browserEngine,
-    loginBrowser,
     headless: readBool(problems, env, "BTG_HEADLESS", true),
     // ~1.5-3 s per network call. This is browsing speed against a bank behind a
     // WAF, not API speed; going faster is what earns a challenge.

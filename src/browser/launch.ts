@@ -38,32 +38,12 @@ export function launchOptions(opts: LaunchOptions): PlaywrightLaunchOptions {
   };
 }
 
-/**
- * WebKit has no switch like Chrome's AutomationControlled: hide
- * `navigator.webdriver` before any page script runs. With it set, the BTG app
- * never renders.
- */
-export const HIDE_WEBDRIVER_SCRIPT =
-  'Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false, configurable: true });';
-
-/** WebKit takes no channel or Chrome flags; the rest must match the Chromium options. */
-export function webkitLaunchOptions(opts: LaunchOptions): Omit<PlaywrightLaunchOptions, "channel" | "args" | "ignoreDefaultArgs"> {
-  const { channel: _channel, args: _args, ignoreDefaultArgs: _ignore, ...rest } = launchOptions(opts);
-  return rest;
-}
-
 /** Chrome refuses a profile another live Chrome holds (a second MCP server, the CLI, `login`'s check). */
 export function isProfileLocked(error: unknown): boolean {
   return /ProcessSingleton|SingletonLock/.test((error as Error)?.message ?? "");
 }
 
 export const launchWithPlaywright: LaunchBrowser = async (opts) => {
-  if (opts.engine === "webkit") {
-    const { webkit } = await import("playwright-core");
-    const context = await webkit.launchPersistentContext(opts.profileDir, webkitLaunchOptions(opts) as never);
-    await context.addInitScript(HIDE_WEBDRIVER_SCRIPT);
-    return context as never;
-  }
   const { chromium } = await import("playwright-core");
   const launch = (dir: string) => chromium.launchPersistentContext(dir, launchOptions(opts) as never);
   try {

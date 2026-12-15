@@ -138,7 +138,7 @@ export async function runCli(argv: string[], version: string): Promise<void> {
     .option("--verify", "Confirma a sessão no BTG", false)
     .action((o) => run("auth_status", { verify: o.verify }));
 
-  program.command("login").description("Abre o BTG no Chrome (ou no Nook, com BTG_LOGIN_BROWSER=nook), espera você logar e salva a sessão")
+  program.command("login").description("Abre o Chrome no BTG, espera você logar e salva a sessão (fecha a janela no fim)")
     .option("--attach", "Não abre janela: copia a sessão de um Chrome já aberto com --remote-debugging-port", false)
     .option("--endpoint <url>", "Endpoint de depuração no modo --attach (default http://localhost:9222)")
     .option("--fresh", "Apaga o perfil da janela de login antes", false)
