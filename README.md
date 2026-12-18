@@ -139,6 +139,7 @@ Todas opcionais.
 | `BTG_READ_ONLY` | `0` | `1` não registra `login`, `sync` nem `export` |
 | `BTG_ACCOUNT` | descoberta sozinha | Número da conta de investimento |
 | `BTG_HEADLESS` | `1` | `0` mostra a janela do navegador de leitura |
+| `BTG_LOGIN_BROWSER` | `ardia` se for o navegador padrão do macOS, senão `chrome` | Onde o `login` abre: uma aba do Ardia ou a janela do Chrome |
 | `BTG_CHROME_PATH` | Chrome do sistema | Executável usado pelo `login` |
 
 A tabela completa está em [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
@@ -150,7 +151,7 @@ São 15, iguais no MCP e no CLI.
 | Tool | Comando | Rede |
 | --- | --- | --- |
 | `auth_status` | `status [--verify]` | não (1 requisição com `verify`) |
-| `login` | `login [--attach] [--fresh]` | abre o Chrome |
+| `login` | `login [--attach] [--fresh]` | abre o Chrome, ou uma aba do Ardia |
 | `doctor` | `doctor [--deep]` | não (1 requisição + 1 tela com `deep`) |
 | `sync` | `sync [--parts p] [--reparse]` | ~5 requisições + 2 telas e cliques (~1,5 min) |
 | `account_balance` | `balance` | não |

@@ -7,7 +7,7 @@ O servidor expõe **15 tools**. Com `BTG_READ_ONLY=1` as 3 que escrevem algo (se
 | Tool | Escreve | O que faz |
 | --- | --- | --- |
 | [`auth_status`](#authstatus) | — | Diz se há uma sessão do BTG salva e o que ela cobre (marcadores de sessão presentes, conta de investimento, id… |
-| [`login`](#login) | sim | Salva a sessão do BTG. Abre uma janela dedicada do Google Chrome no app, espera você fazer o login (senha, "nã… |
+| [`login`](#login) | sim | Salva a sessão do BTG. Abre uma janela dedicada do Google Chrome no app (ou uma aba do Ardia, se ele for o nav… |
 | [`doctor`](#doctor) | — | Diagnóstico por camada: configuração, sessão salva, cache, navegador e, com deep=true, o canal investments (1 … |
 | [`sync`](#sync) | sim | Baixa os dados do BTG para o cache local em 4 fases: investimentos (saldos, carteira, extrato da conta investi… |
 | [`account_balance`](#accountbalance) | — | Saldo da conta corrente (com e sem o limite do cheque especial) e da conta investimento (total, investido, dis… |
@@ -34,7 +34,7 @@ Diz se há uma sessão do BTG salva e o que ela cobre (marcadores de sessão pre
 
 ## `login`
 
-Salva a sessão do BTG. Abre uma janela dedicada do Google Chrome no app, espera você fazer o login (senha, "não sou robô", verificação em duas etapas) e escolher a conta, guarda a sessão cifrada e fecha a janela. Nada da senha ou do MFA é automatizado. Abre uma janela: rode no seu computador. Use quando `auth_status` disser que não há sessão ou que ela expirou.
+Salva a sessão do BTG. Abre uma janela dedicada do Google Chrome no app (ou uma aba do Ardia, se ele for o navegador padrão do macOS), espera você fazer o login (senha, "não sou robô", verificação em duas etapas) e escolher a conta, guarda a sessão cifrada e fecha o que abriu. Nada da senha ou do MFA é automatizado. Abre uma janela: rode no seu computador. Use quando `auth_status` disser que não há sessão ou que ela expirou.
 
 **Escreve em disco/cache:** sim
 

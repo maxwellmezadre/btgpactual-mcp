@@ -32,6 +32,21 @@ A porta de depuração só fica aberta enquanto a janela existe. Ela é ligada s
 `--remote-allow-origins`: a ferramenta não precisa disso, e essa opção deixaria
 qualquer página web aberta na máquina ler a sessão.
 
+## No Ardia
+
+Se o Ardia é o navegador padrão do macOS e o comando `ardia`
+está instalado, o `login` usa uma aba dele em vez da janela do Chrome:
+
+1. Abre o app do BTG numa aba nova do seu perfil principal, pelo comando `ardia`.
+2. Acompanha só o endereço da aba, sem tocar na página, enquanto você entra e
+   escolhe a conta.
+3. Na tela inicial, copia a sessão da aba e testa, como no passo 4 acima.
+4. Grava a sessão e fecha a aba que abriu.
+
+Nenhuma porta de depuração é aberta. `--fresh` não tem efeito, porque não há perfil
+próprio para apagar. `BTG_LOGIN_BROWSER=chrome` volta para a janela do Chrome. O
+Chrome continua necessário: é ele, sem janela, que lê os dados do banco.
+
 ## Usando um Chrome que você já abriu
 
 ```sh

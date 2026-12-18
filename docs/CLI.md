@@ -8,7 +8,7 @@ propósito, pelo mesmo código que o servidor MCP usa.
 | Comando | Opções | Faz |
 | --- | --- | --- |
 | `status` | `--verify` | Estado da sessão salva; `--verify` gasta 1 requisição |
-| `login` | `--attach`, `--endpoint <url>`, `--fresh`, `--timeout <s>` | Abre o Chrome, espera o login e salva a sessão |
+| `login` | `--attach`, `--endpoint <url>`, `--fresh`, `--timeout <s>` | Abre o Chrome (ou uma aba do Ardia), espera o login e salva a sessão |
 | `doctor` | `--deep` | Diagnóstico por camada; `--deep` testa o BTG ao vivo |
 
 `login --attach` não abre janela: copia a sessão de um Chrome que você já abriu

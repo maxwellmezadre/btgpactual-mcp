@@ -8,6 +8,8 @@ Todas as mudanças relevantes deste projeto ficam aqui. O formato segue o
 
 ### Added
 
+- `login` numa aba do Ardia quando ele é o navegador padrão do macOS.
+  `BTG_LOGIN_BROWSER=chrome` mantém a janela do Chrome.
 - Histórico de faturas: o `sync` ganhou a fase `history`, que lê a página
   "Fatura completa" de cada mês que o gráfico do app já não mostra (desde a
   primeira fatura do cartão) e, em todas as faturas, vencimento, fechamento,

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Static, Type } from "@sinclair/typebox";
@@ -10,6 +11,10 @@ import { Value } from "@sinclair/typebox/value";
 
 export const BROWSER_CHANNELS = ["chrome", "chromium", "msedge"] as const;
 export type BrowserChannel = (typeof BROWSER_CHANNELS)[number];
+
+/** Where the human logs in: a tab of their own Ardia, or a dedicated Chrome window. */
+export const LOGIN_BROWSERS = ["ardia", "chrome"] as const;
+export type LoginBrowser = (typeof LOGIN_BROWSERS)[number];
 
 export const DEFAULT_BASE_URL = "https://app.btgpactual.com";
 export const SESSION_KEY_BYTES = 32;
@@ -28,6 +33,7 @@ export const ConfigSchema = Type.Object({
    * which is what lets the reCAPTCHA pass.
    */
   loginProfileDir: Type.String({ minLength: 1 }),
+  loginBrowser: Type.Union([Type.Literal("ardia"), Type.Literal("chrome")]),
   /** Chrome binary for `login`; overrides the per-OS default for the channel. */
   chromePath: Type.Optional(Type.String({ minLength: 1 })),
   /** Local DevTools port `login` opens while the human logs in. */
@@ -127,6 +133,21 @@ function readEnum<T extends string>(
   return fallback;
 }
 
+/** Ardia when it is the macOS default browser; the Chrome window everywhere else. */
+function systemLoginBrowser(home: string | undefined): LoginBrowser {
+  if (!home || process.platform !== "darwin") return "chrome";
+  const plist = join(home, "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist");
+  try {
+    const { LSHandlers } = JSON.parse(
+      execFileSync("plutil", ["-convert", "json", "-o", "-", plist], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
+    ) as { LSHandlers: Array<{ LSHandlerURLScheme?: string; LSHandlerRoleAll?: string }> };
+    const id = LSHandlers.find((handler) => handler.LSHandlerURLScheme === "https")?.LSHandlerRoleAll;
+    return id?.toLowerCase() === "com.ardia.browser" ? "ardia" : "chrome";
+  } catch {
+    return "chrome"; // No record means Safari.
+  }
+}
+
 function readSessionKey(problems: string[], env: Env): string | undefined {
   const raw = readOptional(env, "BTG_SESSION_KEY");
   if (raw === undefined) return undefined;
@@ -172,6 +193,7 @@ export function loadConfig(env: Env = process.env): Config {
     dbPath: join(configDir, "cache.db"),
     browserProfileDir: join(configDir, "browser-profile"),
     loginProfileDir: join(configDir, "login-chrome"),
+    loginBrowser: readEnum(problems, env, "BTG_LOGIN_BROWSER", LOGIN_BROWSERS, undefined) ?? systemLoginBrowser(env.HOME),
     chromePath: readOptional(env, "BTG_CHROME_PATH"),
     debugPort: readInt(problems, env, "BTG_DEBUG_PORT", 9222, 1024),
     exportDir: expandHome(

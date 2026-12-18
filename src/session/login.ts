@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import type { Ctx } from "../context.js";
 import { LoginError } from "../core/errors.js";
+import { type ArdiaTab, findArdia, openArdiaTab } from "./ardia.js";
 import { type AttachResult, runAttachLogin } from "./attach.js";
 import { type LaunchChrome, launchChrome, loginChromeArgs, resolveChrome } from "./chrome.js";
 
@@ -13,6 +14,9 @@ import { type LaunchChrome, launchChrome, loginChromeArgs, resolveChrome } from 
 // If something already listens on the port (a Chrome the user opened by hand
 // with --remote-debugging-port), it is reused and left open: we did not start
 // it, so we do not close it.
+//
+// When Ardia is the login browser, the same wait runs on a tab of the user's
+// own Ardia instead (see ardia.ts).
 
 export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60_000;
 const PORT_TIMEOUT_MS = 20_000;
@@ -33,9 +37,12 @@ export type LoginDeps = {
   resolveBinary?: () => string | null;
   attach?: (ctx: Ctx, endpoint: string) => Promise<AttachResult>;
   sleep?: (ms: number) => Promise<void>;
+  /** The `ardia` command, or null when it is not installed. */
+  findArdia?: () => string | null;
+  openArdia?: (binary: string, url: string) => Promise<ArdiaTab>;
 };
 
-export type LoginResult = AttachResult & { browser: "launched" | "reused" };
+export type LoginResult = AttachResult & { browser: "launched" | "reused" | "ardia" };
 
 const probeDevtools = async (endpoint: string): Promise<boolean> => {
   try {
@@ -55,7 +62,28 @@ export async function runLogin(ctx: Ctx, opts: LoginOptions = {}, deps: LoginDep
   const probe = deps.probe ?? probeDevtools;
   const attach = deps.attach ?? ((c: Ctx, endpoint: string) => runAttachLogin(c, { endpoint }));
   const endpoint = `http://127.0.0.1:${config.debugPort}`;
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
+
+  if (config.loginBrowser === "ardia") {
+    const ardia = (deps.findArdia ?? findArdia)();
+    if (ardia) {
+      let tab: ArdiaTab;
+      try {
+        tab = await (deps.openArdia ?? openArdiaTab)(ardia, `${config.baseUrl}/`);
+      } catch (error) {
+        throw new LoginError(
+          `Não consegui abrir o BTG no Ardia: ${(error as Error).message}. Para usar o Chrome, defina BTG_LOGIN_BROWSER=chrome.`,
+        );
+      }
+      const attachTab = deps.attach ?? ((c: Ctx, e: string) => runAttachLogin(c, { endpoint: e }, tab.deps));
+      try {
+        const result = await waitForHuman(ctx, opts, "uma aba do Ardia", () => attachTab(ctx, "a aba do Ardia"), report, wait);
+        return { ...result, browser: "ardia" };
+      } finally {
+        await tab.close();
+      }
+    }
+    report("O comando `ardia` não está instalado. Vou usar a janela do Chrome.");
+  }
 
   let launched: ReturnType<LaunchChrome> | null = null;
   if (!(await probe(endpoint))) {
@@ -83,35 +111,48 @@ export async function runLogin(ctx: Ctx, opts: LoginOptions = {}, deps: LoginDep
   }
 
   try {
-    report(
-      "Abri o Chrome no app do BTG. Faça login (senha, \"não sou robô\", verificação em duas etapas), " +
-        "escolha a conta e espere a tela inicial. Eu detecto sozinho e salvo a sessão.",
-    );
-    const deadline = ctx.now() + timeoutMs;
-    let lastReport = ctx.now();
-    let lastState = "";
-    for (;;) {
-      try {
-        const result = await attach(ctx, endpoint);
-        return { ...result, browser: launched ? "launched" : "reused" };
-      } catch (error) {
-        // "Not there yet" (login screen, account choice, no tab) is a LoginError:
-        // keep waiting. Anything else (disk, key) is a real failure.
-        if (!(error instanceof LoginError)) throw error;
-        lastState = error.message;
-      }
-      if (ctx.now() >= deadline) {
-        throw new LoginError(
-          `Login não concluído em ${Math.round(timeoutMs / 1000)}s. Último estado: ${lastState} Rode \`btgpactual login\` de novo.`,
-        );
-      }
-      if (ctx.now() - lastReport >= REPORT_EVERY_MS) {
-        lastReport = ctx.now();
-        report(`Ainda esperando: ${lastState}`);
-      }
-      await wait(POLL_MS);
-    }
+    const result = await waitForHuman(ctx, opts, "o Chrome", () => attach(ctx, endpoint), report, wait);
+    return { ...result, browser: launched ? "launched" : "reused" };
   } finally {
     launched?.close();
+  }
+}
+
+/** Retries `attach` until the human has logged in and chosen the account, or the time is up. */
+async function waitForHuman(
+  ctx: Ctx,
+  opts: LoginOptions,
+  where: string,
+  attach: () => Promise<AttachResult>,
+  report: (message: string) => void,
+  wait: (ms: number) => Promise<void>,
+): Promise<AttachResult> {
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
+  report(
+    `Abri ${where} no app do BTG. Faça login (senha, "não sou robô", verificação em duas etapas), ` +
+      "escolha a conta e espere a tela inicial. Eu detecto sozinho e salvo a sessão.",
+  );
+  const deadline = ctx.now() + timeoutMs;
+  let lastReport = ctx.now();
+  let lastState = "";
+  for (;;) {
+    try {
+      return await attach();
+    } catch (error) {
+      // "Not there yet" (login screen, account choice, no tab) is a LoginError:
+      // keep waiting. Anything else (disk, key) is a real failure.
+      if (!(error instanceof LoginError)) throw error;
+      lastState = error.message;
+    }
+    if (ctx.now() >= deadline) {
+      throw new LoginError(
+        `Login não concluído em ${Math.round(timeoutMs / 1000)}s. Último estado: ${lastState} Rode \`btgpactual login\` de novo.`,
+      );
+    }
+    if (ctx.now() - lastReport >= REPORT_EVERY_MS) {
+      lastReport = ctx.now();
+      report(`Ainda esperando: ${lastState}`);
+    }
+    await wait(POLL_MS);
   }
 }

@@ -14,6 +14,7 @@ inválidos são reportados todos de uma vez, na partida.
 | `BTG_COMPACT` | `0` | Sem efeito nesta versão (nenhuma tool tem modo compacto) |
 | `BTG_ACCOUNT` | descoberta no sync | Número da conta de investimento, se a descoberta falhar |
 | `BTG_BROWSER_CHANNEL` | `chrome` | `chrome`, `chromium` ou `msedge` |
+| `BTG_LOGIN_BROWSER` | `ardia` se for o navegador padrão do macOS, senão `chrome` | Onde o `login` abre: uma aba do Ardia ou a janela do Chrome |
 | `BTG_CHROME_PATH` | Chrome do sistema | Executável aberto pelo `login` |
 | `BTG_DEBUG_PORT` | `9222` | Porta de depuração local, aberta só durante o `login` |
 | `BTG_HEADLESS` | `1` | `0` mostra a janela do navegador de leitura |
