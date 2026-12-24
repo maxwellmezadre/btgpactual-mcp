@@ -17,12 +17,12 @@ import type { CardsScreen, InvoiceTransaction } from "../domain/types.js";
 import type { CacheRepo } from "./repo.js";
 
 // Invoices the cards chart no longer shows (it keeps about six months) live on
-// the full invoice page, one id per invoice. The sync opens the closed one from
-// the link on /cartoes (so the id comes from the app), asks the picker which
-// months exist (once: the first month never changes), and reads every month
-// still missing from the cache. Months on the chart keep the timeline's lines,
-// which say titular or adicional; from here they only take the header (dates,
-// amount, paid amount).
+// the full invoice page, one id per invoice. The first sync opens one from the
+// link on /cartoes (so the id comes from the app) and asks the picker which
+// months exist; both answers are kept, as neither changes. Then it reads every
+// month still missing from the cache. Months whose timeline was read keep its
+// lines, which say titular or adicional; from here they only take the header
+// (dates, amount, paid amount).
 
 /** 100 lines a page: ten pages is far beyond any real invoice. */
 export const MAX_INVOICE_PAGES = 10;
@@ -40,6 +40,16 @@ const monthOf = (index: number) => `${Math.floor(index / 12)}-${String((index % 
 /** Months the chart showed in the last cards sync: their lines come from the timeline. */
 export function chartMonths(repo: CacheRepo): Set<string> {
   return new Set(repo.getSnapshot<CardsScreen>("cards_screen")?.data.months.map((m) => m.month) ?? []);
+}
+
+/**
+ * A paid invoice does not change again, so a timeline read with that status is
+ * the last word on the month: no need to read it twice, and nothing may replace
+ * its lines, not even after the month leaves the chart.
+ */
+export function timelineIsFinal(repo: CacheRepo, month: string): boolean {
+  const months = repo.getSnapshot<CardsScreen>(`cards_month:${month}`)?.data.months;
+  return months?.find((m) => m.month === month)?.status === "paid";
 }
 
 const sameMerchant = (a: string, b: string) => stripAccents(a).toLowerCase() === stripAccents(b).toLowerCase();
@@ -71,7 +81,7 @@ export function storedFullLines(repo: CacheRepo, month: string): InvoiceTransact
 }
 
 /** One ingest for live and `--reparse`. The page must be the month asked for: never file lines under another. */
-export function ingestFullInvoice(repo: CacheRepo, raw: FullInvoiceRaw, chart: Set<string>, expected?: string): string {
+export function ingestFullInvoice(repo: CacheRepo, raw: FullInvoiceRaw, chart: Set<string>, expected?: string, capturedAt?: string): string {
   const pages = raw.pages.map(parseFullInvoice);
   const first = pages[0];
   const month = first?.month;
@@ -81,9 +91,9 @@ export function ingestFullInvoice(repo: CacheRepo, raw: FullInvoiceRaw, chart: S
   const lines = pages.flatMap((p) => p.transactions).map((line, position) => ({ ...line, position }));
   const truncated = pages.at(-1)?.hasNextPage ? ` (parou em ${pages.length} páginas)` : "";
   const { transactions: _lines, ...header } = first;
-  repo.putSnapshot(`invoice_full:${month}`, { ...header, lines: lines.length, pages: pages.length }, JSON.stringify(raw));
+  repo.putSnapshot(`invoice_full:${month}`, { ...header, lines: lines.length, pages: pages.length }, JSON.stringify(raw), capturedAt);
   repo.upsertInvoiceDetails({ ...first, month }, raw.statementId);
-  if (chart.has(month)) {
+  if (chart.has(month) || timelineIsFinal(repo, month)) {
     // The timeline's lines stay; this page only prices the international ones.
     const timeline = repo.getSnapshot<CardsScreen>(`cards_month:${month}`)?.data.transactions;
     if (timeline?.some((line) => line.amountCents === null)) repo.replaceInvoiceLines(month, priceForeignLines(timeline, lines));
@@ -97,9 +107,9 @@ export function ingestFullInvoice(repo: CacheRepo, raw: FullInvoiceRaw, chart: S
 export function reparseFullInvoices(repo: CacheRepo, run: (name: string, fn: () => string) => void): void {
   const chart = chartMonths(repo);
   for (const kind of repo.listSnapshotKinds("invoice_full:")) {
-    const raw = repo.getSnapshot<unknown>(kind)?.raw;
+    const snap = repo.getSnapshot<unknown>(kind);
     const month = kind.slice("invoice_full:".length);
-    if (raw) run(kind, () => ingestFullInvoice(repo, JSON.parse(raw) as FullInvoiceRaw, chart, month));
+    if (snap?.raw) run(kind, () => ingestFullInvoice(repo, JSON.parse(snap.raw as string) as FullInvoiceRaw, chart, month, snap.capturedAt));
   }
 }
 
@@ -137,17 +147,21 @@ async function firstMonth(client: BrowserClient, fromYear: number): Promise<stri
   return oldest;
 }
 
-/** Fetch a month unless it is paid, dated and (off the chart) already has its lines. */
+/**
+ * Fetch a month unless it is paid, dated and (off the chart) already has its
+ * lines. No paid amount means the page was last read before the payment.
+ */
 function needed(repo: CacheRepo, month: string, chart: Set<string>): boolean {
   const row = repo.listInvoices().find((r) => r.month === month);
-  if (!row?.due_date || row.status !== "paid") return true;
+  if (!row?.due_date || row.status !== "paid" || row.paid_cents === null) return true;
   return !chart.has(month) && repo.listInvoiceLines({ month, limit: 1 }).total === 0;
 }
 
-export async function runHistoryPhase(client: BrowserClient, repo: CacheRepo, step: Step): Promise<void> {
-  const chart = chartMonths(repo);
-  let anchor: { month: string; id: number } | null = null;
+type Anchor = { month: string; id: number };
 
+/** Opens a full invoice from the link on /cartoes, reads it and learns its id. */
+async function anchorFromLink(client: BrowserClient, repo: CacheRepo, step: Step, chart: Set<string>): Promise<Anchor | null> {
+  let anchor: Anchor | null = null;
   await step("invoice_full", async () => {
     await client.render(CARDS.route, { readySelector: CARDS.ready, settleMs: 1500 });
     const page = await client.interact({ locate: FULL_LINK_LOCATE, done: FULL_PAGE_DONE, settleMs: 500, label: "a fatura completa" });
@@ -158,7 +172,13 @@ export async function runHistoryPhase(client: BrowserClient, repo: CacheRepo, st
     anchor = { month: parseFullInvoice(page.html).month as string, id: Number(id) };
     return `${anchor.month}, ${detail}`;
   });
-  const from = anchor as { month: string; id: number } | null;
+  return anchor;
+}
+
+export async function runHistoryPhase(client: BrowserClient, repo: CacheRepo, step: Step): Promise<void> {
+  const chart = chartMonths(repo);
+  const stored = repo.getMeta(FIRST_MONTH_META) ? repo.listInvoices().find((r) => r.statement_id !== null) : undefined;
+  const from = stored ? { month: stored.month, id: Number(stored.statement_id) } : await anchorFromLink(client, repo, step, chart);
   if (!from) return;
 
   if (!repo.getMeta(FIRST_MONTH_META)) {
@@ -173,10 +193,10 @@ export async function runHistoryPhase(client: BrowserClient, repo: CacheRepo, st
 
   // Up to the open invoice; future ones only hold installments already known.
   const open = repo.listInvoices().find((r) => r.status === "open")?.month;
-  const last = open && open > from.month ? monthIndex(open) : monthIndex(from.month) + 1;
+  const last = open ? monthIndex(open) : monthIndex(from.month) + (stored ? 0 : 1);
   for (let index = last; index >= monthIndex(oldest); index -= 1) {
     const month = monthOf(index);
-    if (month === from.month || !needed(repo, month, chart)) continue;
+    if ((!stored && month === from.month) || !needed(repo, month, chart)) continue;
     // ponytail: ids are consecutive per month (seen 2026-01..2027-08). Only
     // months the picker lists are tried, and each page must show the month
     // asked for; the first mismatch stops the walk. Upgrade path: pick each
@@ -189,6 +209,9 @@ export async function runHistoryPhase(client: BrowserClient, repo: CacheRepo, st
       mismatch = shown !== month;
       return ingestFullInvoice(repo, { statementId: id, pages: await readPages(client, page.html) }, chart, month);
     });
-    if (mismatch) break;
+    if (mismatch) {
+      repo.forgetStatementIds();
+      break;
+    }
   }
 }

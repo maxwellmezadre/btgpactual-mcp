@@ -104,23 +104,83 @@ export const CAPTURE_SCRIPT = `${CAPTURE_MARKER}
   };
 })();`;
 
+/**
+ * Two small fixes to the app, installed before it boots.
+ *
+ * 1. Since December 2026 the bank sends `statementId` as text in the list the
+ *    full invoice page loads, while the page looks it up with `===` against a
+ *    number: it never finds the invoice, shows "Fatura de mês" and does not ask
+ *    for the lines. Harmless once the bank fixes it.
+ * 2. The app opens "Tempo limite de inatividade" from a 55 minute timer. Keeping
+ *    that callback lets keepAlive() open the dialog when it needs the button.
+ */
+export const APP_PATCH_MARKER = "/*btg app-patch*/";
+export const APP_PATCH_SCRIPT = `${APP_PATCH_MARKER}
+(() => {
+  const parse = JSON.parse;
+  JSON.parse = function () {
+    const result = parse.apply(this, arguments);
+    if (result && Array.isArray(result.items)) {
+      for (const item of result.items) {
+        if (item && typeof item.statementId === "string" && /^\\d+$/.test(item.statementId)) item.statementId = Number(item.statementId);
+      }
+    }
+    return result;
+  };
+  const idleMs = () => {
+    try { const t = parse(sessionStorage.getItem("_sessionExpire")); return Math.abs(t.timeFinish - t.timeModal); } catch (e) { return 0; }
+  };
+  const every = window.setInterval;
+  window.setInterval = function (fn, ms) {
+    if (ms >= 60000 && ms === idleMs()) window.__btgIdle = fn;
+    return every.apply(this, arguments);
+  };
+})();`;
+
+/** Opens the app's inactivity dialog now. False while the app has not armed its timer. */
+export const IDLE_OPEN_SCRIPT = `/*btg idle open*/
+(() => { if (!window.__btgIdle) return false; window.__btgIdle(); return true; })();`;
+
+/**
+ * Where the dialog's "Continuar conectado" button is, or null until a click
+ * would reach it: the app's loading screen covers the dialog for some seconds.
+ */
+export const IDLE_BUTTON_SCRIPT = `/*btg idle button*/
+(() => {
+  const el = [...document.querySelectorAll("button")].find((e) => (e.textContent || "").trim() === "Continuar conectado");
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+})();`;
+
 /** Reads the capture state back out of the page. */
 export const READ_CAPTURE_SCRIPT = `${READ_CAPTURE_MARKER}
 (() => window.${CAPTURE_GLOBAL} || { headers: {}, account: null, seen: 0 })();`;
 
 /**
- * Replays an investments GET from inside the authenticated page, with the
- * captured session headers and a fresh correlation id. A raw fetch does not go
+ * Replays an investments read from inside the authenticated page, with the
+ * captured session headers and a fresh correlation id. With a `body` it is a
+ * POST. The `medium` gateway encrypts its answer unless told to skip it. A raw fetch does not go
  * through the app's HttpClient interceptor, so we attach the headers ourselves.
+ * `no-store`: a balance must never come from Chrome's disk cache.
  */
-export function apiFetchScript(url: string, headers: CapturedHeaders): string {
-  const payload = JSON.stringify({ url, headers });
+export function apiFetchScript(url: string, headers: CapturedHeaders, body?: unknown): string {
+  const payload = JSON.stringify({
+    url,
+    headers: {
+      ...headers,
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(url.includes("/investments/medium/") ? { "x-skip-crypto": "x-skip-crypto" } : {}),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
   return `${API_FETCH_MARKER}
 (async () => {
   const req = ${payload};
   const h = { accept: "application/json", "x-correlation-id": (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())) };
   for (const k in req.headers) if (req.headers[k]) h[k] = req.headers[k];
-  const r = await fetch(req.url, { method: "GET", headers: h, credentials: "include" });
+  const r = await fetch(req.url, { method: req.body === undefined ? "GET" : "POST", body: req.body, headers: h, credentials: "include", cache: "no-store" });
   const body = await r.text();
   return { status: r.status, url: r.url, body };
 })();`;

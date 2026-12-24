@@ -6,25 +6,26 @@ import { parseBalanceDetail } from "../btg/investments/balance.js";
 import { parseHome } from "../btg/investments/home.js";
 import { parseAllocation } from "../btg/investments/position.js";
 import { parseFutureTransactions, parseInvestmentStatement } from "../btg/investments/statement.js";
-import { BALANCE_DETAIL, FUTURE, HOME, accountStatement, allocationSummary } from "../btg/paths.js";
+import { ACCOUNT_STATEMENT, BALANCE_DETAIL, FUTURE, HOME, allocationSummary } from "../btg/paths.js";
 import type { Ctx } from "../context.js";
 import { AuthError, CaptchaError, ParseError } from "../core/errors.js";
 import type { InvoiceMonth } from "../domain/types.js";
-import { priceForeignLines, reparseFullInvoices, runHistoryPhase, storedFullLines } from "./history.js";
+import { priceForeignLines, reparseFullInvoices, runHistoryPhase, storedFullLines, timelineIsFinal } from "./history.js";
+import { reparseInvestmentHistory, runInvestmentHistory } from "./investments.js";
 import type { BaseSnapshotKind, CacheRepo, SnapshotKind } from "./repo.js";
 
-// One sync = the investments channel (a handful of JSON replays, seconds) plus
-// the banking screens: the cards screen clicked month by month (every invoice
+// One sync = the investments channel (JSON replays: balances and portfolio in
+// seconds, then the history in investments.ts) plus the banking screens: the cards screen clicked month by month (every invoice
 // visible on its chart), the full invoice page for every older month still
 // missing (history.ts) and the statement paged to the end. Each source has ONE
 // ingest function, used both live and by `--reparse`, which re-runs the parsers
 // over the stored raw payloads with no network at all.
 
-export type SyncParts = "all" | "investments" | "banking";
+/** `watch` splits `all` in two, to renew the session in between: `balances` takes seconds, `rest` minutes. */
+export type SyncParts = "all" | "investments" | "banking" | "balances" | "rest";
 export type SyncOptions = {
   parts?: SyncParts;
   reparse?: boolean;
-  periodDays?: number;
   /**
    * Stop at a phase boundary once this much time went by, and say `done:
    * false`; the next call resumes. Keeps each MCP call short. Default: no limit.
@@ -44,10 +45,12 @@ export type SyncReport = {
 };
 
 /** The units a sync is split into; each runs to the end once started. */
-export type Phase = "investments" | "cards" | "history" | "statement";
+export type Phase = "investments" | "investment_history" | "cards" | "history" | "statement";
 const PHASES: Record<SyncParts, Phase[]> = {
-  all: ["investments", "cards", "history", "statement"],
-  investments: ["investments"],
+  all: ["investments", "investment_history", "cards", "history", "statement"],
+  investments: ["investments", "investment_history"],
+  balances: ["investments"],
+  rest: ["investment_history", "cards", "history", "statement"],
   banking: ["cards", "history", "statement"],
 };
 /** A half-finished sync older than this starts over instead of resuming. */
@@ -60,28 +63,28 @@ export const MAX_STATEMENT_PAGES = 30;
 type Ingest = (repo: CacheRepo, raw: string, now: Date) => string;
 
 const JSON_INGEST: Record<Exclude<BaseSnapshotKind, "cards_screen" | "statement_page">, Ingest> = {
-  home: (repo, raw) => {
+  home: (repo, raw, now) => {
     const data = parseHome(JSON.parse(raw));
-    repo.putSnapshot("home", data, raw);
+    repo.putSnapshot("home", data, raw, now.toISOString());
     return `conta corrente, ${data.cards.length} cartão(ões), conta investimento`;
   },
-  balance_detail: (repo, raw) => {
-    repo.putSnapshot("balance_detail", parseBalanceDetail(JSON.parse(raw)), raw);
+  balance_detail: (repo, raw, now) => {
+    repo.putSnapshot("balance_detail", parseBalanceDetail(JSON.parse(raw)), raw, now.toISOString());
     return "detalhe do saldo da conta investimento";
   },
-  allocation: (repo, raw) => {
+  allocation: (repo, raw, now) => {
     const data = parseAllocation(JSON.parse(raw));
-    repo.putSnapshot("allocation", data, raw);
+    repo.putSnapshot("allocation", data, raw, now.toISOString());
     return `${data.positions.length} posição(ões) em ${data.classes.length} classe(s)`;
   },
-  investment_statement: (repo, raw) => {
+  investment_statement: (repo, raw, now) => {
     const data = parseInvestmentStatement(JSON.parse(raw));
-    repo.putSnapshot("investment_statement", data, raw);
+    repo.putSnapshot("investment_statement", data, raw, now.toISOString());
     return `${data.entries.length} movimentação(ões) na conta investimento`;
   },
-  future: (repo, raw) => {
+  future: (repo, raw, now) => {
     const data = parseFutureTransactions(JSON.parse(raw));
-    repo.putSnapshot("future", data, raw);
+    repo.putSnapshot("future", data, raw, now.toISOString());
     return `${data.entries.length} lançamento(s) futuro(s)`;
   },
 };
@@ -89,7 +92,7 @@ const JSON_INGEST: Record<Exclude<BaseSnapshotKind, "cards_screen" | "statement_
 /** Default cards view: the closed invoice header and the chart's months. Lines come from the clicks. */
 function ingestCardsScreen(repo: CacheRepo, html: string, now: Date): InvoiceMonth[] {
   const screen = parseCardsScreen(html, now);
-  repo.putSnapshot("cards_screen", screen, html);
+  repo.putSnapshot("cards_screen", screen, html, now.toISOString());
   repo.upsertInvoices(screen.months, screen.invoice);
   return screen.months;
 }
@@ -104,7 +107,7 @@ function ingestCardsMonth(repo: CacheRepo, html: string, now: Date, month: strin
   if (!screen.timelineConfirmed || screen.timelineMonth !== month) {
     throw new ParseError(`A tela mostrou a fatura ${screen.timelineMonth ?? "?"} em vez de ${month}.`);
   }
-  repo.putSnapshot(`cards_month:${month}`, screen, html);
+  repo.putSnapshot(`cards_month:${month}`, screen, html, now.toISOString());
   repo.replaceInvoiceLines(month, priceForeignLines(screen.transactions, storedFullLines(repo, month)));
   repo.replaceInvoiceHolders(month, screen.holderTotals);
   return `${screen.transactions.length} lançamento(s)`;
@@ -112,8 +115,8 @@ function ingestCardsMonth(repo: CacheRepo, html: string, now: Date, month: strin
 
 function ingestStatementPage(repo: CacheRepo, html: string, now: Date, page: number) {
   const screen = parseStatementScreen(html, now);
-  repo.putSnapshot(`statement_page:${page}`, screen, html);
-  if (page === 1) repo.putSnapshot("statement_page", screen, html);
+  repo.putSnapshot(`statement_page:${page}`, screen, html, now.toISOString());
+  if (page === 1) repo.putSnapshot("statement_page", screen, html, now.toISOString());
   const added = repo.upsertStatementEntries(screen.entries);
   return { screen, added };
 }
@@ -155,6 +158,7 @@ function reparse(repo: CacheRepo, steps: StepResult[]): void {
     const snap = repo.getSnapshot<unknown>(kind);
     if (snap?.raw) run(kind, () => JSON_INGEST[kind](repo, snap.raw as string, new Date(snap.capturedAt)));
   }
+  reparseInvestmentHistory(repo, run);
   // Yearless dates resolve against the moment of capture, not today.
   const cards = repo.getSnapshot<unknown>("cards_screen");
   if (cards?.raw) run("cards_screen", () => `${ingestCardsScreen(repo, cards.raw as string, new Date(cards.capturedAt)).length} mês(es)`);
@@ -200,9 +204,17 @@ export async function runSync(ctx: Ctx, opts: SyncOptions = {}): Promise<SyncRep
       const account = client.account();
       if (account) await json("allocation", allocationSummary(account));
       else steps.push({ step: "allocation", ok: false, error: "conta de investimento não descoberta; defina BTG_ACCOUNT" });
-      await json("investment_statement", accountStatement(opts.periodDays ?? 30));
+      await json("investment_statement", ACCOUNT_STATEMENT);
       await json("future", FUTURE);
     },
+    investment_history: () =>
+      runInvestmentHistory(
+        client,
+        repo,
+        (name, fn) => step(steps, name, fn),
+        now,
+        now().toLocaleDateString("sv-SE", { timeZone: ctx.config.timezone }),
+      ),
     cards: async () => {
       let months: InvoiceMonth[] = [];
       let closedMonth: string | null = null;
@@ -212,7 +224,7 @@ export async function runSync(ctx: Ctx, opts: SyncOptions = {}): Promise<SyncRep
         closedMonth = repo.getSnapshot<{ invoice: { month: string | null } | null }>("cards_screen")?.data.invoice?.month ?? null;
         return `${months.length} fatura(s) no gráfico`;
       });
-      for (const m of clickOrder(months, closedMonth)) {
+      for (const m of clickOrder(months.filter((m) => !timelineIsFinal(repo, m.month)), closedMonth)) {
         await step(steps, `cards_month:${m.month}`, async () => {
           const page = await client.interact({
             locate: monthLocateScript(m.label),
@@ -255,6 +267,7 @@ export async function runSync(ctx: Ctx, opts: SyncOptions = {}): Promise<SyncRep
         // Only a walk that reached the last page knows what left the screen.
         const dates = seen.map((e) => e.date).filter((d): d is string => d !== null).sort();
         const complete = screen.page !== null && screen.page.to >= screen.page.total;
+        if (complete) repo.dropStatementPagesAfter(page);
         const removed = complete && dates.length > 0
           ? repo.pruneStatementEntries(new Set(seen.map((e) => e.id)), dates[0] as string, dates[dates.length - 1] as string)
           : 0;

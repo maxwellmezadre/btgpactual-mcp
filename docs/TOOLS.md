@@ -2,29 +2,32 @@
 
 > Gerado por `bun run docs:tools` a partir de `src/tools/registry.ts`. Não edite à mão.
 
-O servidor expõe **15 tools**. Com `BTG_READ_ONLY=1` as 3 que escrevem algo (sessão, cache, arquivo) não são registradas.
+O servidor expõe **18 tools**. Com `BTG_READ_ONLY=1` as 3 que escrevem algo (sessão, cache, arquivo) não são registradas.
 
 | Tool | Escreve | O que faz |
 | --- | --- | --- |
 | [`auth_status`](#authstatus) | — | Diz se há uma sessão do BTG salva e o que ela cobre (marcadores de sessão presentes, conta de investimento, id… |
 | [`login`](#login) | sim | Salva a sessão do BTG. Abre uma janela dedicada do Google Chrome no app (ou uma aba do Ardia, se ele for o nav… |
 | [`doctor`](#doctor) | — | Diagnóstico por camada: configuração, sessão salva, cache, navegador e, com deep=true, o canal investments (1 … |
-| [`sync`](#sync) | sim | Baixa os dados do BTG para o cache local em 4 fases: investimentos (saldos, carteira, extrato da conta investi… |
+| [`sync`](#sync) | sim | Baixa os dados do BTG para o cache local em 5 fases: investimentos (saldos, carteira, extrato da conta investi… |
 | [`account_balance`](#accountbalance) | — | Saldo da conta corrente (com e sem o limite do cheque especial) e da conta investimento (total, investido, dis… |
 | [`account_statement`](#accountstatement) | — | Extrato da conta corrente (Pix, transferências, contas, compras no débito) linha a linha, com totais de entrad… |
 | [`cards_list`](#cardslist) | — | Cartões de crédito do BTG: limite total, usado, disponível e valor da fatura, mais quanto o titular e cada car… |
 | [`invoice`](#invoice) | — | Fatura do cartão de um mês: status (aberta, fechada, paga, futura), vencimento, fechamento, valor da fatura e … |
 | [`invoice_transactions`](#invoicetransactions) | — | Lançamentos das faturas do cartão: data, estabelecimento, valor, parcela (ex.: 3/10), portador (titular ou adi… |
 | [`investments_position`](#investmentsposition) | — | Carteira de investimentos consolidada: total, cada classe (renda variável, renda fixa, cripto e outras) e cada… |
-| [`investments_statement`](#investmentsstatement) | — | Extrato da conta investimento (saldo anterior, créditos, débitos, saldo atual e movimentações do período sincr… |
+| [`investments_statement`](#investmentsstatement) | — | Extrato da conta investimento desde a abertura: aportes, retiradas, liquidações de bolsa, compras e vendas, co… |
+| [`investments_trades`](#investmentstrades) | — | Histórico de compras, vendas, aplicações e resgates de todos os investimentos (bolsa, renda fixa, cripto, fund… |
+| [`investments_performance`](#investmentsperformance) | — | Evolução dos investimentos mês a mês: valor inicial, aportes e retiradas, ganho e valor final da carteira, e a… |
+| [`investments_earnings`](#investmentsearnings) | — | Proventos dos investimentos, recebidos e previstos: dividendos, JCP, juros, cupons e amortizações, com data, v… |
 | [`open_finance_summary`](#openfinancesummary) | — | Patrimônio agregado via Open Finance: investimentos e contas de OUTRAS instituições conectadas ao BTG (nome, s… |
 | [`spending_summary`](#spendingsummary) | — | Quanto foi gasto no cartão, agrupado por fatura, mês da compra, estabelecimento, portador (titular x adicional… |
-| [`export`](#export) | sim | Exporta do cache para um arquivo CSV ou JSON: lançamentos das faturas do cartão, extrato da conta corrente ou … |
+| [`export`](#export) | sim | Exporta do cache para um arquivo CSV ou JSON: lançamentos das faturas do cartão, extrato da conta corrente, po… |
 | [`raw_get`](#rawget) | — | Faz um GET em um endpoint do canal investments do BTG e devolve o JSON cru, sem interpretar. Serve para redesc… |
 
 ## `auth_status`
 
-Diz se há uma sessão do BTG salva e o que ela cobre (marcadores de sessão presentes, conta de investimento, idade, navegador de origem) sem usar a rede. Com verify=true gasta 1 requisição ao canal investments para confirmar que o app ainda aceita a sessão. Nunca mostra valores de token. Comece por aqui quando outra tool reclamar de sessão.
+Diz se há uma sessão do BTG salva e o que ela cobre (marcadores de sessão presentes, conta de investimento, idade, navegador de origem) sem usar a rede. Com verify=true gasta 1 requisição ao canal investments para confirmar que o app ainda aceita a sessão. Nunca mostra valores de token. `watch` conta o que o `btgpactual watch` está fazendo: última leitura completa, próxima rodada, telas que falharam. Comece por aqui quando outra tool reclamar de sessão.
 
 **Escreve em disco/cache:** não
 
@@ -57,15 +60,14 @@ Diagnóstico por camada: configuração, sessão salva, cache, navegador e, com 
 
 ## `sync`
 
-Baixa os dados do BTG para o cache local em 4 fases: investimentos (saldos, carteira, extrato da conta investimento; segundos), faturas do cartão (cada mês do gráfico; ~45 s), histórico de faturas (vencimento, valor e valor pago, e as faturas antigas desde a primeira; a primeira vez leva alguns minutos, depois só relê a fechada e a aberta) e extrato da conta corrente (todas as páginas; ~25 s). Cada chamada para entre fases ao passar de `max_seconds` e devolve done=false: chame de novo com os mesmos `parts` até done=true. Precisa de sessão ativa; se falhar por sessão, peça `login` ao usuário. `reparse` reprocessa o que já está salvo, sem rede.
+Baixa os dados do BTG para o cache local em 5 fases: investimentos (saldos, carteira, extrato da conta investimento; segundos), histórico de investimentos (compras, vendas, proventos, evolução e a carteira de cada mês), faturas do cartão (cada mês ainda aberto do gráfico), histórico de faturas (vencimento, valor e valor pago, e as faturas antigas desde a primeira) e extrato da conta corrente (todas as páginas). Os históricos levam alguns minutos na primeira vez; depois só o que é novo é lido. Cada chamada para entre fases ao passar de `max_seconds` e devolve done=false: chame de novo com os mesmos `parts` até done=true. Precisa de sessão ativa; se falhar por sessão, peça `login` ao usuário. Com o `watch` rodando, só pede a ele uma leitura completa e responde na hora com mode=queued: acompanhe em `watch` no `auth_status`. `reparse` reprocessa o que já está salvo, sem rede.
 
 **Escreve em disco/cache:** sim
 
 | Parâmetro | Tipo | Obrigatório | Descrição |
 | --- | --- | --- | --- |
-| `parts` | `all` \| `investments` \| `banking` | — | all (padrão), investments (rápido, só JSON) ou banking (telas de cartão e extrato) |
+| `parts` | `all` \| `investments` \| `banking` | — | all (padrão), investments (só JSON, sem telas) ou banking (telas de cartão e extrato) |
 | `reparse` | boolean | — | Reprocessa o cache com os parsers atuais, sem rede |
-| `period_days` | integer (≥ 1, ≤ 365) | — | Dias do extrato da conta investimento (default 30) |
 | `max_seconds` | integer (≥ 10, ≤ 900) | — | Para entre fases depois deste tempo e devolve done=false (default 50) |
 
 ## `account_balance`
@@ -130,7 +132,7 @@ Lançamentos das faturas do cartão: data, estabelecimento, valor, parcela (ex.:
 
 ## `investments_position`
 
-Carteira de investimentos consolidada: total, cada classe (renda variável, renda fixa, cripto e outras) e cada produto com quantidade, preço médio, preço atual, valor bruto e líquido, investido, ganho e rentabilidade (ganho / investido, em %). Renda fixa traz emissor, indexador e vencimento. Não usa a rede: lê o cache. Sem dados: rode `sync`.
+Carteira de investimentos consolidada: total, cada classe (renda variável, renda fixa, cripto e outras) e cada produto com quantidade, preço médio, preço atual, valor bruto e líquido, investido, ganho e rentabilidade (ganho / investido, em %). Renda fixa traz emissor, indexador e vencimento. Com `month`, a carteira como estava no fim daquele mês. Não usa a rede: lê o cache. Sem dados: rode `sync`.
 
 **Escreve em disco/cache:** não
 
@@ -138,14 +140,63 @@ Carteira de investimentos consolidada: total, cada classe (renda variável, rend
 | --- | --- | --- | --- |
 | `asset_class` | string | — | Filtra a classe pelo código (RV, RF, CRY) ou pelo nome, sem acento |
 | `include_products` | boolean | — | Inclui cada produto (default true) |
+| `month` | string (`^\d{4}-\d{2}$`) | — | Mês de referência (YYYY-MM) |
 
 ## `investments_statement`
 
-Extrato da conta investimento (saldo anterior, créditos, débitos, saldo atual e movimentações do período sincronizado) e os lançamentos futuros (liquidações e créditos agendados). Não usa a rede: lê o cache. Sem dados: rode `sync` (o período padrão é 30 dias).
+Extrato da conta investimento desde a abertura: aportes, retiradas, liquidações de bolsa, compras e vendas, corretagem, taxas, impostos, cupons e vencimentos, com o saldo depois de cada linha. `query` busca na descrição (ex.: corretagem, IR, fee) e `totals` soma só o que passou no filtro. Traz também os lançamentos futuros. Não usa a rede: lê o cache. Sem dados: rode `sync`.
 
 **Escreve em disco/cache:** não
 
-Sem parâmetros.
+| Parâmetro | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `from` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data inicial (YYYY-MM-DD) |
+| `to` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data final (YYYY-MM-DD) |
+| `query` | string | — | Texto na descrição, sem acento |
+| `direction` | `in` \| `out` | — | in (entradas) ou out (saídas) |
+| `limit` | integer (≥ 1, ≤ 1000) | — | Máximo de itens (default 50) |
+| `offset` | integer (≥ 0) | — | Pular N itens (default 0) |
+
+## `investments_trades`
+
+Histórico de compras, vendas, aplicações e resgates de todos os investimentos (bolsa, renda fixa, cripto, fundos): data, liquidação, ativo, quantidade, preço, valor bruto, custos e valor líquido (o que saiu ou entrou na conta), com totais e resumo por ativo. Pedido cancelado ou ainda não executado aparece com o status e fica fora dos totais. Vencimentos e cupons estão em investments_earnings. Não usa a rede: lê o cache. Sem dados: rode `sync`.
+
+**Escreve em disco/cache:** não
+
+| Parâmetro | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `from` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data inicial do negócio (YYYY-MM-DD) |
+| `to` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data final do negócio (YYYY-MM-DD) |
+| `asset` | string | — | Ativo, produto ou emissor: ticker, BTC, LCA, renda fixa... |
+| `side` | `buy` \| `sell` | — | buy (compra, aplicação) ou sell (venda, resgate) |
+| `limit` | integer (≥ 1, ≤ 1000) | — | Máximo de itens (default 50) |
+| `offset` | integer (≥ 0) | — | Pular N itens (default 0) |
+
+## `investments_performance`
+
+Evolução dos investimentos mês a mês: valor inicial, aportes e retiradas, ganho e valor final da carteira, e a rentabilidade acumulada de cada classe. `asset_class` detalha uma classe por mês, em %, contra CDI e dólar; `asset` mostra um ativo de bolsa (quantidade, preço médio, investido e valor) no fim de cada mês, ou dia a dia com `daily`. A carteira completa de um mês passado está em investments_position com `month`. Não usa a rede: lê o cache. Sem dados: rode `sync`.
+
+**Escreve em disco/cache:** não
+
+| Parâmetro | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `from` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data inicial (YYYY-MM-DD) |
+| `to` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data final (YYYY-MM-DD) |
+| `asset_class` | string | — | Classe pelo código (RV, RF, CRY) ou pelo nome, sem acento |
+| `asset` | string | — | Ticker de bolsa que esteve na carteira |
+| `daily` | boolean | — | Com `asset`: uma linha por dia em vez de por mês |
+
+## `investments_earnings`
+
+Proventos dos investimentos, recebidos e previstos: dividendos, JCP, juros, cupons e amortizações, com data, valor líquido, imposto e status. Amortização é a volta do principal, não ganho: por isso `totals` separa por tipo e status. Não usa a rede: lê o cache. Sem dados: rode `sync`.
+
+**Escreve em disco/cache:** não
+
+| Parâmetro | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `from` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data inicial do pagamento (YYYY-MM-DD) |
+| `to` | string (`^\d{4}-\d{2}-\d{2}$`) | — | Data final do pagamento (YYYY-MM-DD) |
+| `asset` | string | — | Ativo, nome ou emissor |
 
 ## `open_finance_summary`
 
@@ -172,13 +223,13 @@ Quanto foi gasto no cartão, agrupado por fatura, mês da compra, estabeleciment
 
 ## `export`
 
-Exporta do cache para um arquivo CSV ou JSON: lançamentos das faturas do cartão, extrato da conta corrente ou posições de investimento. Grava só dentro de BTG_EXPORT_DIR (padrão ~/Downloads/btgpactual-export), com permissão 0600. Não usa a rede. Sem dados: rode `sync`.
+Exporta do cache para um arquivo CSV ou JSON: lançamentos das faturas do cartão, extrato da conta corrente, posições de investimento, compras e vendas de investimentos ou extrato da conta investimento. Grava só dentro de BTG_EXPORT_DIR (padrão ~/Downloads/btgpactual-export), com permissão 0600. Não usa a rede. Sem dados: rode `sync`.
 
 **Escreve em disco/cache:** sim
 
 | Parâmetro | Tipo | Obrigatório | Descrição |
 | --- | --- | --- | --- |
-| `scope` | `invoice_lines` \| `statement` \| `positions` | sim | invoice_lines, statement ou positions |
+| `scope` | `invoice_lines` \| `statement` \| `positions` \| `trades` \| `investment_statement` | sim | invoice_lines, statement, positions, trades ou investment_statement |
 | `format` | `csv` \| `json` | sim | csv ou json |
 | `filename` | string | — | Nome do arquivo (sem pasta); padrão btg-<scope>-<data>.<ext> |
 

@@ -3,13 +3,19 @@
 // compiled binary (`bun build --compile`), where there is no package.json next
 // to the executable.
 import pkg from "../package.json" with { type: "json" };
+import { defaultConfigDir, remoteHost, runRemote } from "./remote.js";
 
 // Lazy import per mode keeps the cold start low: the MCP server never loads the
 // CLI (commander) and vice versa. `mcp` is the fast path; everything else goes
 // to the CLI.
 const arg = process.argv[2];
 
-if (arg === "mcp") {
+const HERE = [undefined, "login", "help", "--help", "-h", "--version", "-V"];
+const remote = HERE.includes(arg) ? null : remoteHost(defaultConfigDir());
+
+if (remote) {
+  process.exit(await runRemote(remote, process.argv.slice(2)));
+} else if (arg === "mcp") {
   const [{ loadConfig }, { createContext }, { startMcpServer }] = await Promise.all([
     import("./config.js"),
     import("./context.js"),

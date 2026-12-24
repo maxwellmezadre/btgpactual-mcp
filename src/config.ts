@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Static, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { defaultConfigDir } from "./remote.js";
 
 // TypeBox is the single source of truth for the config. Every value comes from
 // the environment (12-factor, `BTG_` prefix); no `.env` files are read. The
@@ -45,7 +46,6 @@ export const ConfigSchema = Type.Object({
   /** Overrides the investment account number discovered at runtime. */
   account: Type.Optional(Type.String({ minLength: 1 })),
   readOnly: Type.Boolean(),
-  compact: Type.Boolean(),
   logFile: Type.Optional(Type.String({ minLength: 1 })),
   browserChannel: Type.Union([
     Type.Literal("chrome"),
@@ -182,9 +182,7 @@ function readUrl(problems: string[], env: Env, key: string, fallback: string): s
 export function loadConfig(env: Env = process.env): Config {
   const problems: string[] = [];
 
-  const configDir = expandHome(
-    readOptional(env, "BTG_CONFIG_DIR") ?? join(homedir(), ".config", "btgpactual-mcp"),
-  );
+  const configDir = defaultConfigDir(env);
 
   const config: Config = {
     configDir,
@@ -202,7 +200,6 @@ export function loadConfig(env: Env = process.env): Config {
     sessionKey: readSessionKey(problems, env),
     account: readOptional(env, "BTG_ACCOUNT"),
     readOnly: readBool(problems, env, "BTG_READ_ONLY", false),
-    compact: readBool(problems, env, "BTG_COMPACT", false),
     logFile: readOptional(env, "BTG_LOG_FILE"),
     browserChannel: readEnum(
       problems,
@@ -217,7 +214,9 @@ export function loadConfig(env: Env = process.env): Config {
     minIntervalMs: readInt(problems, env, "BTG_MIN_INTERVAL_MS", 1500, 0),
     jitterMs: readInt(problems, env, "BTG_JITTER_MS", 1500, 0),
     pageTimeoutMs: readInt(problems, env, "BTG_PAGE_TIMEOUT_MS", 45_000, 1000),
-    renderTimeoutMs: readInt(problems, env, "BTG_RENDER_TIMEOUT_MS", 20_000, 1000),
+    // The app takes ~9 s to boot and the bank ~5 s to list an invoice, more on a
+    // busy machine. Giving up early costs a 20 s pause and a full reload.
+    renderTimeoutMs: readInt(problems, env, "BTG_RENDER_TIMEOUT_MS", 40_000, 1000),
     locale: readOptional(env, "BTG_LOCALE") ?? "pt-BR",
     timezone: readOptional(env, "BTG_TIMEZONE") ?? "America/Sao_Paulo",
     baseUrl: readUrl(problems, env, "BTG_BASE_URL", DEFAULT_BASE_URL),

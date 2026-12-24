@@ -5,7 +5,6 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -34,8 +33,6 @@ export type SessionStore = {
   save(data: SessionData): void;
   /** Removes the session file; the key file stays so a re-login reuses it. */
   clear(): void;
-  /** Modification time of the session file, or null; the "user re-logged in" signal. */
-  mtimeMs(): number | null;
   /** Storage values of the last loaded/saved snapshot — feeds log redaction. */
   peekSecrets(): readonly string[];
   readonly paths: { sessionPath: string; keyPath: string };
@@ -64,6 +61,20 @@ export function decrypt(key: Buffer, blob: Buffer): Buffer {
       `Não foi possível decifrar session.enc: a chave mudou (BTG_SESSION_KEY ou session.key). ${LOGIN_HINT}`,
     );
   }
+}
+
+/** Reads a snapshot written by {@link SessionStore.save} here or on another computer. */
+export function parseSession(text: string): SessionData {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new SessionError(`Sessão com conteúdo inválido. ${LOGIN_HINT}`);
+  }
+  if (!Value.Check(SnapshotSchema, parsed)) {
+    throw new SessionError(`Sessão em versão não suportada. ${LOGIN_HINT}`);
+  }
+  return parsed;
 }
 
 type KeySource = Pick<Config, "sessionKey" | "keyPath">;
@@ -110,16 +121,7 @@ export function createSessionStore(
           `${config.sessionPath} existe, mas não há chave para decifrá-lo (BTG_SESSION_KEY ou ${config.keyPath}). ${LOGIN_HINT}`,
         );
       }
-      const plaintext = decrypt(key, readFileSync(config.sessionPath));
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(plaintext.toString("utf8"));
-      } catch {
-        throw new SessionError(`session.enc decifrado, mas com conteúdo inválido. ${LOGIN_HINT}`);
-      }
-      if (!Value.Check(SnapshotSchema, parsed)) {
-        throw new SessionError(`session.enc em versão não suportada. ${LOGIN_HINT}`);
-      }
+      const parsed = parseSession(decrypt(key, readFileSync(config.sessionPath)).toString("utf8"));
       remember(parsed);
       return parsed;
     },
@@ -130,7 +132,7 @@ export function createSessionStore(
       // Write-then-rename: the MCP server may mirror a refreshed token while
       // `btgpactual login` writes a brand-new snapshot; readers never see a
       // half-written file.
-      const temp = `${config.sessionPath}.tmp`;
+      const temp = `${config.sessionPath}.${process.pid}.tmp`; // Two processes may save at once.
       writeFileSync(temp, encrypt(key, Buffer.from(JSON.stringify(data))), { mode: 0o600 });
       renameSync(temp, config.sessionPath);
       chmodSync(config.sessionPath, 0o600);
@@ -142,37 +144,24 @@ export function createSessionStore(
       secrets = [];
     },
 
-    mtimeMs() {
-      try {
-        return statSync(config.sessionPath).mtimeMs;
-      } catch {
-        return null;
-      }
-    },
-
     peekSecrets: () => secrets,
   };
 }
 
-/** In-memory store for tests: same contract, mtime is a counter bumped per save. */
+/** In-memory store, for tests and for `login`'s check: same contract. */
 export function createMemorySessionStore(
   initial: SessionData | null = null,
 ): SessionStore & { data: SessionData | null } {
-  let tick = initial ? 1 : 0;
-  let mtime: number | null = initial ? tick : null;
   const store = {
     data: initial,
     paths: { sessionPath: "memory://session.enc", keyPath: "memory://session.key" },
     load: () => store.data,
     save(data: SessionData) {
       store.data = data;
-      mtime = ++tick;
     },
     clear() {
       store.data = null;
-      mtime = null;
     },
-    mtimeMs: () => mtime,
     peekSecrets: () => (store.data ? sessionSecrets(store.data) : []),
   };
   return store;

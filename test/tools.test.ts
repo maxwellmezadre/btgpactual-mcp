@@ -4,15 +4,16 @@ import { runSync } from "../src/cache/sync.js";
 import type { Ctx } from "../src/context.js";
 import { runTool } from "../src/tools/define.js";
 import { SYNC_HINT } from "../src/tools/read.js";
-import { toolByName } from "../src/tools/registry.js";
+import { allTools } from "../src/tools/registry.js";
 import { openCache } from "../src/cache/db.js";
 import { createContext } from "../src/context.js";
+import { writeState } from "../src/session/watch-state.js";
 import { silentLogger } from "./helpers.js";
 import { wireSync } from "./wire.js";
 
 type Any = Record<string, any>;
 const call = async (ctx: Ctx, name: string, args: Any = {}): Promise<Any> =>
-  (await runTool(toolByName(name)!, args, ctx)) as Any;
+  (await runTool(allTools.find((t) => t.name === name)!, args, ctx)) as Any;
 
 describe("read tools before any sync", () => {
   test("say how to get data instead of returning empty", async () => {
@@ -104,7 +105,10 @@ describe("read tools after a sync", () => {
 
   test("investments_statement and open_finance_summary", async () => {
     const s = await call(ctx, "investments_statement");
-    expect(s.statement).toMatchObject({ previousBalance: 100, credits: 50, debits: 30, actualBalance: 120 });
+    expect(s).toMatchObject({ balance: 120, totals: { in: 50, out: -30, count: 2 }, coverage: { from: "2026-01-10", to: "2026-01-12", entries: 2 } });
+    const filtered = await call(ctx, "investments_statement", { query: "pregao", direction: "out", from: "2026-01-11" });
+    expect(filtered.totals).toEqual({ in: 0, out: -30, count: 1 });
+    expect(filtered.entries[0]).toMatchObject({ date: "2026-01-12", amount: -30, balance: 120 });
     const of = await call(ctx, "open_finance_summary");
     expect(of.banking.institutions[0].accounts[0].number).toBe("***6789");
   });
@@ -128,6 +132,23 @@ describe("read tools after a sync", () => {
     expect(r.checks.find((c: Any) => c.name === "investments").ok).toBeNull();
     expect(r.checks.find((c: Any) => c.name === "session").ok).toBe(false);
   });
+
+  test("doctor sees an expired session and any screen an older parser left", async () => {
+    const { ctx: base } = wireSync();
+    const db = openCache(":memory:");
+    const old = createContext(base.config, {
+      session: createMemorySessionStore(sampleSession({ savedAt: Date.UTC(2026, 9, 2, 9) })),
+      now: () => Date.UTC(2026, 9, 2, 12),
+      db,
+      log: silentLogger(),
+    });
+    old.cache().putSnapshot("invoice_full:2025-01", {}, "{}");
+    db.exec("UPDATE snapshots SET parser_version = 1");
+    const r = await call(old, "doctor");
+    const check = (name: string) => r.checks.find((c: Any) => c.name === name);
+    expect(check("session")).toMatchObject({ ok: false, hint: expect.stringContaining("login") });
+    expect(check("cache")).toMatchObject({ ok: false, hint: expect.stringContaining("reparse") });
+  });
 });
 
 import { createMemorySessionStore } from "../src/session/store.js";
@@ -147,5 +168,31 @@ describe("auth_status without network", () => {
     expect(r.ageHours).toBe(3);
     expect(r.hint).toContain("costuma expirar");
     expect(JSON.stringify(r)).not.toContain("tok-abcdefgh");
+  });
+});
+
+describe("sync with the watch running", () => {
+  const state = (pid: number, now: number) => ({ pid, startedAt: now, finishedAt: now, full: true, nextAt: now + 1, lastFullAt: now, failed: [], error: null });
+
+  test("asks the watch instead of opening a second browser, and auth_status shows it", async () => {
+    const { ctx, calls } = wireSync();
+    writeState(ctx.cache(), state(process.pid, ctx.now() - 60_000));
+    ctx.session.save({ ...sampleSession(), savedAt: ctx.now() });
+    expect(await call(ctx, "sync")).toMatchObject({ mode: "queued", done: true });
+    expect(Object.values(calls).flat()).toEqual([]);
+    expect((await call(ctx, "auth_status")).watch).toMatchObject({ active: true, requested: true, syncing: null });
+  });
+
+  test("with the session over it says so instead of queueing what nobody will answer", async () => {
+    const { ctx } = wireSync();
+    writeState(ctx.cache(), state(process.pid, ctx.now()));
+    ctx.session.save({ ...sampleSession(), savedAt: ctx.now() - 2 * 3_600_000 });
+    await expect(call(ctx, "sync")).rejects.toThrow("A sessão do BTG caiu");
+  });
+
+  test("a watch that died does not hold the sync", async () => {
+    const { ctx } = wireSync();
+    writeState(ctx.cache(), state(2 ** 30, ctx.now()));
+    expect(await call(ctx, "sync")).toMatchObject({ mode: "live", done: true });
   });
 });

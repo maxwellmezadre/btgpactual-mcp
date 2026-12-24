@@ -11,7 +11,7 @@ export type GotoOptions = {
 };
 
 export type PageLike = {
-  goto(url: string, opts?: GotoOptions): Promise<unknown>;
+  goto(url: string, opts?: GotoOptions): Promise<{ status(): number } | null>;
   url(): string;
   /**
    * Takes a script SOURCE STRING, not a function. Playwright accepts both, and
@@ -28,22 +28,18 @@ export type PageLike = {
     move(x: number, y: number): Promise<void>;
     click(x: number, y: number): Promise<void>;
   };
+  waitForResponse?(
+    match: (response: { url(): string; status(): number }) => boolean,
+    opts?: { timeout?: number },
+  ): Promise<{ url(): string; status(): number }>;
   /** Real key presses, for search boxes that filter on input events. */
   keyboard?: { type(text: string): Promise<void> };
-};
-
-export type RouteLike = {
-  request(): { resourceType(): string };
-  abort(): Promise<void>;
-  continue(): Promise<void>;
 };
 
 export type BrowserContextLike = {
   newPage(): Promise<PageLike>;
   /** Runs a script before the app's own JavaScript on every page/navigation. */
   addInitScript(script: string): Promise<void>;
-  /** Resource blocking: images, fonts and media are aborted; scripts never are. */
-  route?(pattern: string, handler: (route: RouteLike) => unknown): Promise<void>;
   /** Seeds auth cookies captured from the user's real browser (attach login). */
   addCookies?(cookies: CookieRecord[]): Promise<void>;
   /** Fires when the browser goes away, including from outside (crash, `kill`). */

@@ -7,8 +7,10 @@ import { fakeClock, memoryCooldown, silentLogger } from "./helpers.js";
 function stubBridge(over: Partial<Bridge> = {}): Bridge {
   return {
     apiGet: async (path) => ({ status: 200, url: path, body: "{}" }),
+    apiPost: async (path) => ({ status: 200, url: path, body: "{}" }),
     render: async (path) => ({ url: path, title: "", html: "" }),
     interact: async () => ({ url: "", title: "", html: "" }),
+    keepAlive: async () => {},
     account: () => "123456",
     running: () => true,
     close: async () => {},
@@ -48,6 +50,21 @@ describe("browser client", () => {
     expect(isRetryable(new HttpError(404, "x"))).toBe(false);
     expect(isRetryable(new AuthError("x"))).toBe(false);
     expect(isRetryable(new CaptchaError("x"))).toBe(false);
+  });
+
+  test("a 403 of the API passes on a retry; three in a row are a lost session", async () => {
+    const clock = fakeClock();
+    let refusals = 1;
+    const bridge = stubBridge({
+      apiGet: async (path) => {
+        if (refusals-- > 0) throw new HttpError(403, "403");
+        return { status: 200, url: path, body: "{}" };
+      },
+    });
+    const client = createBrowserClient({ bridge, log: silentLogger(), minIntervalMs: 0, jitterMs: 0 }, { sleep: clock.sleep, now: clock.now });
+    expect((await client.apiGet("/investments/api/x")).status).toBe(200);
+    refusals = 3;
+    await expect(client.apiGet("/investments/api/x")).rejects.toThrow(AuthError);
   });
 
   test("serialises concurrent calls (never two in flight)", async () => {

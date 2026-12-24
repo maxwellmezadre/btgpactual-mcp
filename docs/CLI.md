@@ -19,13 +19,21 @@ de login antes.
 
 | Comando | Opções | Faz |
 | --- | --- | --- |
-| `sync` | `--parts all\|investments\|banking`, `--reparse`, `--period-days <n>` | Atualiza o cache |
+| `sync` | `--parts all\|investments\|banking`, `--reparse` | Atualiza o cache |
+| `watch` | `--every <min>` (10), `--full-every <h>` (6) | Fica rodando: renova a sessão e sincroniza |
 
-`--reparse` reprocessa o que já está salvo, sem rede. O sync roda em três
-fases (investimentos, faturas, extrato); a tool para entre elas para manter
+`--reparse` reprocessa o que já está salvo, sem rede. O sync roda em
+cinco fases (investimentos, histórico de investimentos, faturas, histórico de
+faturas, extrato); a tool para entre elas para manter
 cada chamada MCP curta, e o comando `sync` do CLI repete sozinho até terminar,
 mostrando cada etapa no stderr. Se a sessão cair no meio, depois do `login` o
 próximo `sync` retoma da fase em que parou.
+
+Cada rodada do `watch` renova a sessão e lê saldos, limites e investimentos;
+a cada `--full-every` horas faz o sync completo, repetido uma vez na rodada
+seguinte se alguma tela falhar. Com ele rodando, o comando `sync` não abre
+outro navegador: pede a ele uma leitura completa e volta na hora. Se a sessão cair, ele avisa,
+para de chamar o banco e volta sozinho depois do próximo `login`.
 
 ## Conta corrente
 
@@ -46,8 +54,11 @@ próximo `sync` retoma da fase em que parou.
 
 | Comando | Opções | Faz |
 | --- | --- | --- |
-| `positions` | `--class <c>`, `--no-products` | Carteira por classe e produto |
-| `inv-statement` | | Extrato da conta investimento e lançamentos futuros |
+| `positions` | `--class <c>`, `--month YYYY-MM`, `--no-products` | Carteira por classe e produto, hoje ou no fim de um mês |
+| `trades` | `--from`, `--to`, `--asset <a>`, `--side buy\|sell`, `--limit`, `--offset` | Compras, vendas, aplicações e resgates |
+| `performance` | `--from`, `--to`, `--class <c>`, `--asset <ticker>`, `--daily` | Evolução mês a mês, rentabilidade por classe, histórico de um ativo |
+| `earnings` | `--from`, `--to`, `--asset <a>` | Proventos recebidos e previstos |
+| `inv-statement` | `--from`, `--to`, `--query`, `--direction in\|out`, `--limit`, `--offset` | Extrato da conta investimento desde a abertura e lançamentos futuros |
 | `open-finance` | | Patrimônio em outras instituições |
 
 ## Análise
@@ -55,7 +66,7 @@ próximo `sync` retoma da fase em que parou.
 | Comando | Opções | Faz |
 | --- | --- | --- |
 | `spending` | `--by invoice\|month\|merchant\|holder\|kind`, `--month`, `--holder`, `--from`, `--to`, `--limit` | Gastos no cartão agrupados |
-| `export` | `--scope invoice_lines\|statement\|positions`, `--format csv\|json`, `--filename` | Grava em `BTG_EXPORT_DIR` |
+| `export` | `--scope invoice_lines\|statement\|positions\|trades\|investment_statement`, `--format csv\|json`, `--filename` | Grava em `BTG_EXPORT_DIR` |
 
 ## Redescoberta
 

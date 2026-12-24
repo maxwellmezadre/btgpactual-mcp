@@ -34,16 +34,6 @@ export function reaisToCents(value: number | null | undefined): number | null {
   return Math.round(value * 100);
 }
 
-/**
- * Accepts either a BRL string or a reais number and returns integer cents.
- * The investments channel sends numbers; the banking DOM sends strings.
- */
-export function toCents(value: number | string | null | undefined): number | null {
-  if (typeof value === "number") return reaisToCents(value);
-  if (typeof value === "string") return parseBrl(value);
-  return null;
-}
-
 /** Integer cents back to a reais number for a tool result (123456 -> 1234.56). */
 export function centsToReais(cents: number | null | undefined): number | null {
   if (cents == null || !Number.isFinite(cents)) return null;

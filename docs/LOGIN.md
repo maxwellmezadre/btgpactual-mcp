@@ -71,10 +71,32 @@ Nenhuma senha é gravada, porque a ferramenta nunca a vê.
 
 ## Ciclo de vida
 
-A sessão do banco expira cerca de uma hora depois do login, mesmo em uso (medido em outubro de 2026); usar não a renova. O cache não expira: as
+A sessão do banco expira uma hora depois do login, mesmo em uso (medido em outubro de 2026); usar não a renova. O cache não expira: as
 perguntas continuam respondidas com os dados do último `sync`. Quando o `sync`
 disser que a sessão caiu, rode `btgpactual login` de novo. Fechar a janela de
 login não derruba a sessão copiada.
+
+## Mantendo a sessão viva
+
+O que renova a sessão é o aviso "Tempo limite de inatividade", que o app mostra
+aos 55 minutos: o botão **Continuar conectado**. O login vale uma hora, mas cada
+renovação só vale cerca de 20 minutos. `btgpactual watch` abre esse aviso e
+aperta esse botão a cada 10 minutos, no navegador sem janela, e aproveita para
+sincronizar.
+
+**Isso não mantém a sessão para sempre.** Mesmo renovada, ela cai cerca de duas
+horas depois do login (medido em dezembro de 2026; ver
+[INTERNAL-API.md](INTERNAL-API.md#autenticação)). Daí em diante o cache responde
+com os últimos dados, e só um login novo volta a atualizar.
+
+- Se a renovação falhar, tenta de novo em 2 minutos. Depois de três recusas do
+  banco (ou da primeira, se o prazo já passou), mostra uma notificação no macOS
+  e espera o próximo `btgpactual login`.
+- Com o computador dormindo nada roda: mais de 20 minutos dormindo derruba
+  a sessão. Para não depender dele, use um servidor ([VPS.md](VPS.md)).
+- Entrar no BTG em outro navegador pode derrubar a sessão copiada.
+- Enquanto o `watch` roda, `session.enc` abre a sua conta o tempo todo, e não
+  só por uma hora. Pare o `watch` e apague o arquivo para encerrar.
 
 ## Revogando
 

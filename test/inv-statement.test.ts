@@ -12,13 +12,13 @@ describe("investment account statement", () => {
     expect((prev ?? 0) + (credit ?? 0) - (debit ?? 0)).toBe(actual ?? -1);
   });
 
-  test("grouped lines are flattened, inheriting the group date when they lack one", () => {
+  test("grouped lines are flattened with date, amount and the balance after each one", () => {
     const { entries } = parseInvestmentStatement(statement);
-    expect(entries.map((e) => [e.date, e.description, e.amountCents])).toEqual([
-      ["2026-01-10", "RESGATE EXEMPLO", 5000],
-      ["2026-01-11", "TAXA EXEMPLO", -3000],
+    expect(entries.map((e) => [e.date, e.description, e.amountCents, e.balanceCents])).toEqual([
+      ["2026-01-12", "LIQ BOLSA (Operacoes)- Pregão:08/01/2026", -3000, 12000],
+      ["2026-01-10", "RESGATE EXEMPLO", 5000, 15000],
     ]);
-    expect(entries[0]?.raw).toEqual({ description: "RESGATE EXEMPLO", value: 50 });
+    expect(entries[1]?.raw).toMatchObject({ launchNumber: 1 });
   });
 
   test("an empty period (the real capture) gives no entries", () => {

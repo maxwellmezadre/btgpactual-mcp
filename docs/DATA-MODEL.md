@@ -64,7 +64,7 @@ automático da fatura) vêm à parte, com a recorrência `N/total`.
 
 | Tabela | Conteúdo |
 | --- | --- |
-| `snapshots` | Último estado de cada fonte (home, alocação, telas), parseado e bruto |
+| `snapshots` | Último estado de cada fonte (home, alocação, telas), parseado e bruto. O histórico de investimentos também: `operations`, `earnings`, `evolution`, `performance`, e um por classe, dia ou ativo em `class_performance:`, `position_on:`, `trade_days:`, `trades_on:` e `asset_history:` |
 | `invoices` | Mês, status, valor, valor pago, vencimento, fechamento e o id da fatura no app |
 | `invoice_lines` | Lançamentos; o mês inteiro é substituído a cada sync daquela fatura |
 | `invoice_holders` | Gasto por portador de cada mês, como o BTG mostra |

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { holderOf, invoiceStatus, statementDirection } from "../src/domain/status.js";
-import { inferKind, normalizeCategory } from "../src/domain/category.js";
+import { holderOf, invoiceStatus } from "../src/domain/status.js";
 
 describe("status", () => {
   test("invoice status labels", () => {
@@ -20,15 +19,5 @@ describe("status", () => {
     const add = holderOf("Compra no crédito no cartão adicional de MARIA SILVA");
     expect(add.holder).toBe("adicional");
     expect(add.holderName).toBe("MARIA SILVA");
-  });
-  test("statement direction", () => {
-    expect(statementDirection("Pix recebido")).toBe(1);
-    expect(statementDirection("Pix enviado")).toBe(-1);
-    expect(statementDirection("Pagamento de fatura do cartão")).toBe(-1);
-  });
-  test("category + kind", () => {
-    expect(normalizeCategory("Transferência")).toBe("transferencia");
-    expect(inferKind("Pix enviado via assistente")).toBe("pix");
-    expect(inferKind("Pagamento de fatura do cartão")).toBe("fatura");
   });
 });

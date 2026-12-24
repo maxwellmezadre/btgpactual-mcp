@@ -4,18 +4,21 @@ description: >-
   Conta do usuário no BTG Pactual via MCP `btgpactual`: saldo da conta corrente
   e do cheque especial, extrato, cartões e limites, fatura com lançamentos,
   parcelas e o corte titular x adicional, carteira de investimentos por classe e
-  produto, extrato da conta investimento e patrimônio de outras instituições
+  produto, compras e vendas, proventos, rentabilidade mês a mês, extrato da
+  conta investimento e patrimônio de outras instituições
   via Open Finance, com cache local. Use para perguntas como "qual meu saldo no
   BTG", "quanto está a fatura", "o que está parcelado", "quanto o cartão
-  adicional gastou", "como está minha renda fixa". Triggers: BTG, BTG Pactual,
+  adicional gastou", "como está minha renda fixa", "quanto já investi", "quando
+  comprei Bitcoin e a que preço". Triggers: BTG, BTG Pactual,
   saldo, conta corrente, cheque especial, extrato, Pix, cartão, fatura,
   parcela, parcelado, adicional, titular, limite, investimento, carteira,
-  renda fixa, CDB, ETF, cripto, rentabilidade, open finance.
+  renda fixa, CDB, LCA, ETF, cripto, compra, venda, aplicação, resgate, aporte,
+  dividendo, provento, cupom, corretagem, rentabilidade, open finance.
 ---
 
 # BTG Pactual — conta, cartões e investimentos
 
-MCP `btgpactual` (`mcp__btgpactual__*`), 15 tools. Referência completa de
+MCP `btgpactual` (`mcp__btgpactual__*`), 18 tools. Referência completa de
 parâmetros em `TOOLS.md`, ao lado deste arquivo.
 
 ## Leia antes de responder
@@ -25,13 +28,17 @@ parâmetros em `TOOLS.md`, ao lado deste arquivo.
    BTG ainda aceita a sessão.
 2. **O cache responde quase tudo.** `account_balance`, `account_statement`,
    `cards_list`, `invoice`, `invoice_transactions`, `investments_position`,
+   `investments_trades`, `investments_performance`, `investments_earnings`,
    `investments_statement`, `open_finance_summary` e `spending_summary` leem o
    SQLite local, sem rede. Toda resposta traz `asOf`: diga ao usuário de
    quando é o dado. Se a tool disser que nada foi sincronizado, rode `sync`.
-3. **`sync` precisa de sessão ativa** e roda em fases (investimentos,
-   faturas, extrato). Cada chamada para entre fases depois de ~50 s e devolve
+3. **`sync` precisa de sessão ativa** e roda em fases (investimentos e
+   seu histórico, faturas, extrato). Cada chamada para entre fases depois de ~50 s e devolve
    `done: false`: chame `sync` de novo, com os mesmos `parts`, até `done:
-   true`. A sessão do banco dura cerca de uma hora a partir do login, mesmo em uso: se `sync` falhar
+   true`. A sessão do banco dura uma hora a partir do login, ou cerca de duas com
+   `btgpactual watch` rodando; depois só um login novo resolve. Com o `watch`,
+   `sync` responde `mode: queued`: o `watch` lê tudo em uns 2 minutos, e `auth_status` mostra em
+   `watch` quando terminou. Se `sync` falhar
    por sessão, peça para o usuário rodar `btgpactual login` no terminal (abre
    uma janela; ele faz o login e o MFA) e depois chame `sync` de novo, que
    retoma da fase onde parou. Você não consegue fazer o login por ele.
@@ -44,6 +51,9 @@ parâmetros em `TOOLS.md`, ao lado deste arquivo.
    Em `invoice_transactions`, valor negativo é cobrança e positivo é crédito
    (pagamento de fatura, estorno). Parcelas mostram a data da compra original.
    `yieldPercent` é ganho dividido pelo investido.
+   Em `investments_trades`, `net` é o que saiu da conta (compra) ou entrou
+   (venda), já com os custos. Vencimento de renda fixa não é venda: está em
+   `investments_earnings` como Amortização, que é principal voltando e não ganho.
 5. **Cobertura.** O cache tem todas as faturas desde a primeira do cartão
    (as antigas vêm da página "Fatura completa", lidas uma vez), as futuras do
    gráfico e todas as páginas do extrato do período padrão da tela. Nas
@@ -71,7 +81,10 @@ parâmetros em `TOOLS.md`, ao lado deste arquivo.
 | `invoice` | `btgpactual invoice` | Status e total da fatura de um mês |
 | `invoice_transactions` | `btgpactual transactions` | Lançamentos, parcelas, titular x adicional |
 | `investments_position` | `btgpactual positions` | Carteira por classe e produto |
-| `investments_statement` | `btgpactual inv-statement` | Extrato da conta investimento e futuros |
+| `investments_trades` | `btgpactual trades` | Compras, vendas, aplicações, resgates e custos |
+| `investments_performance` | `btgpactual performance` | Evolução mês a mês, rentabilidade por classe e por ativo |
+| `investments_earnings` | `btgpactual earnings` | Dividendos, juros, cupons, vencimentos |
+| `investments_statement` | `btgpactual inv-statement` | Extrato da conta investimento desde a abertura |
 | `open_finance_summary` | `btgpactual open-finance` | Patrimônio em outras instituições |
 | `spending_summary` | `btgpactual spending --by g` | Gastos no cartão agrupados |
 | `export` | `btgpactual export` | CSV ou JSON em BTG_EXPORT_DIR |
@@ -101,10 +114,18 @@ Todo comando do CLI aceita `--json`.
 - "Quanto saiu da conta em setembro?" → `account_statement` com `from`, `to` e
   `direction: "out"`; use `totals.out` e avise da `coverage`.
 - "Como está minha carteira?" → `investments_position`; filtre com
-  `asset_class` ("renda fixa", "RV", "cripto").
+  `asset_class` ("renda fixa", "RV", "cripto"). "E em junho?" → `month`.
+- "Quanto já investi e quanto rendeu?" → `investments_performance`
+  (`totals.contributions` e `totals.gain`); com `from`/`to` para um período.
+- "Quando comprei X e a que preço?" → `investments_trades` com `asset`.
+- "Rendi mais que o CDI?" → `investments_performance` com `asset_class`: cada mês
+  traz o CDI ao lado.
+- "Quanto paguei de corretagem / imposto?" → `investments_statement` com `query`
+  ("corretagem", "IR"); `totals.out` já é a soma.
+- "Quanto recebi de dividendos?" → `investments_earnings`.
 - "Quanto tenho em outros bancos?" → `open_finance_summary`.
 - Dado desatualizado → `sync` (ou `sync` com `parts: "investments"` para só
-  saldos e carteira, em segundos).
+  os investimentos).
 
 ## Avisos
 

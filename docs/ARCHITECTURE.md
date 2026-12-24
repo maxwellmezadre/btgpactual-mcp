@@ -45,9 +45,9 @@ o BTG.
 | `src/session/` | Sessão cifrada, login, Chrome de login, cliente CDP mínimo |
 | `src/browser/` | Navegador de leitura: lançamento, restauração da sessão, captura de cabeçalhos, fila |
 | `src/btg/` | O que é específico do BTG: rotas, endpoints, parsers dos dois canais |
-| `src/domain/` | Tipos e normalizadores (dinheiro, datas, status, categoria) |
+| `src/domain/` | Tipos e normalizadores (dinheiro, datas, status) |
 | `src/cache/` | Esquema, consultas e sync |
-| `src/tools/` | As 15 tools e o registry |
+| `src/tools/` | As 18 tools e o registry |
 | `src/mcp/` | Servidor MCP |
 | `src/cli/` | CLI |
 | `scripts/` | `verify`, `gen-tools-doc`, `install`, `capture-fixtures` |

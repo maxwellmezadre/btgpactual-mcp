@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { centsToReais, parseBrl, reaisToCents, toCents } from "../src/domain/money.js";
+import { centsToReais, parseBrl, reaisToCents } from "../src/domain/money.js";
 
 describe("money", () => {
   test("parseBrl handles the shapes BTG shows", () => {
@@ -28,10 +28,5 @@ describe("money", () => {
     expect(reaisToCents(0.1)).toBe(10);
     expect(reaisToCents(null)).toBeNull();
     expect(centsToReais(123456)).toBe(1234.56);
-  });
-  test("toCents accepts number or string", () => {
-    expect(toCents(10.5)).toBe(1050);
-    expect(toCents("R$ 10,50")).toBe(1050);
-    expect(toCents(null)).toBeNull();
   });
 });

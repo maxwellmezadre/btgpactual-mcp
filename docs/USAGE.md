@@ -38,10 +38,11 @@ btgpactual status --verify
 btgpactual sync
 ```
 
-Leva cerca de um minuto e meio: saldos, carteira e extrato da conta
-investimento vêm do canal de investimentos (segundos); as faturas (paga,
+A primeira vez leva alguns minutos, porque lê todo o histórico; depois só o que
+é novo. Saldos, carteira, compras, vendas, proventos e extrato da conta
+investimento vêm do canal de investimentos; as faturas (paga,
 fechada, aberta e futuras) e o extrato completo da conta corrente vêm das telas
-do banco, mês a mês e página a página. Para só o rápido (saldos e carteira),
+do banco, mês a mês e página a página. Para só os investimentos,
 use `btgpactual sync --parts investments`.
 
 ## 4. Perguntar
@@ -64,7 +65,12 @@ Claude usa as tools do MCP `btgpactual` e diz de quando é cada dado.
 
 ## Manutenção
 
-A sessão do banco expira em pouco tempo, mas o cache não: as perguntas
+Deixe `btgpactual watch` rodando para o cache ficar em dia enquanto a sessão
+durar: ele a renova a cada 10 minutos, e ela cai cerca de duas horas após o login
+([LOGIN.md](LOGIN.md#mantendo-a-sessão-viva)). Para rodar sem depender deste
+computador ligado, veja [VPS.md](VPS.md).
+
+Sem ele, a sessão do banco expira em uma hora, mas o cache não: as perguntas
 continuam respondidas. Quando quiser dados novos, `btgpactual login` (se a
 sessão caiu) e `btgpactual sync`. Se algo parar de funcionar, comece por
 `btgpactual doctor --deep`.

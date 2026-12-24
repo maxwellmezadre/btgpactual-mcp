@@ -22,6 +22,22 @@ descreve o que o projeto usa, mapeado numa sessão real em outubro de 2026.
 - O canal do banco envia só `sessionid` e um cabeçalho `data` cifrado, e
   responde `{ "payload": "<cifrado>" }`. A criptografia mora no código do app.
 - O app chama URLs **relativas** (`investments/api/...`).
+- `_sessionExpire` guarda `{time, timeFinish, timeModal}`. O app arma um
+  `setInterval` de `|timeFinish - timeModal|` (55 min) que abre o aviso de
+  inatividade; "Continuar conectado" chama `POST banking/api/auth/v1/keep-alive`
+  (`/fidc` em algumas contas). Os tokens não mudam nessa renovação.
+- A renovação só adia o fim. Em 23/12/2026, com o "Continuar conectado" aceito a
+  cada 10 minutos, o canal de investimentos passou a responder 401 cerca de duas
+  horas depois do login e o do banco, cerca de quatro.
+- `GET banking/api/auth/v1/reload` (evento `container.reloadUser`, em
+  `window.hubServiceEvents`) dá um token novo, mas só nos primeiros 20 minutos
+  depois do login; a partir daí responde 401 `user.session.not.found`. Visto em
+  dois logins de 24/12/2026: aceito aos 10 e 11 minutos, recusado aos 20 e 21. Nem
+  `investments/api/auth-login/session/keep-alive` nem `select-account` mudam isso,
+  por isso a ferramenta não o usa.
+- Depois de renovar, o app grava `timeFinish: null`. Com isso o aviso reabre na
+  hora e, 5 minutos depois, o próprio app chama `logout`. Por isso a página da
+  renovação é fechada logo e o prazo salvo é calculado pela ferramenta.
 
 ## Endpoints
 
@@ -33,9 +49,24 @@ Canal de investimentos (JSON, GET salvo indicação):
 | `statement-position/summary/balance` | Bloco `statementAccount` da conta investimento |
 | `statement-position/balance/detail` | Disponível, bloqueado, bloqueio judicial, margem de garantia |
 | `statement-position/allocation/{conta}/type/MARKET/summary` | Carteira por classe e produto |
-| `account-statement/period/{dias}/history/grouped` | Extrato da conta investimento |
+| `statement-position/allocation/{conta}/type/MARKET/summary/{AAAA-MM-DD}` | A mesma carteira no fim de um dia passado |
+| `statement-position/v2/evolution/{conta}/period/ACCUMULATED` | Mês a mês: valor inicial, aportes, ganho, valor final |
+| `performance/market/period/ACCUMULATED` | Rentabilidade acumulada por classe |
+| `performance/market/{classe}/period/ACCUMULATED` | Uma classe mês a mês, com CDI, dólar e outros índices |
+| `account-statement/period/{dias}/history/grouped` | Extrato da conta investimento; 3650 dias respondem tão rápido quanto 30 |
+| `operation-history/history/operations` | Pedidos: aplicações, resgates, cripto, transferências (POST) |
 | `statement-position/v2/future-transactions?period=dia` | Lançamentos futuros |
 | `statement-position/investment-agregator/summary/local/All` | Agregador (POST; o hub já traz o resumo) |
+
+Em `/investments/medium/`, com o cabeçalho `x-skip-crypto` (sem ele a resposta
+vem cifrada):
+
+| Endpoint | Conteúdo |
+| --- | --- |
+| `capital-gain/memoria-calculo/posicao/datas-detalhe/conta/{conta}/ativo/{ticker}/data/{dia}` | Os dias em que o ativo foi negociado |
+| `capital-gain/memoria-calculo/detalhe/conta/{conta}/ativo/{ticker}/data-operacao/{dia}` | Os negócios do dia: quantidade, preço, custos |
+| `capital-gain-performance/v1/performance-history/find` | Um ativo dia a dia (POST, ~8 s) |
+| `earning/earning-portal/earning-historic/{conta}` | Proventos recebidos e previstos (POST; filtro incompleto dá 400) |
 
 `{conta}` aparece em várias rotas (alocação, assessor, destaques, carteira
 recomendada) e é de onde a ferramenta descobre o número.
@@ -78,8 +109,8 @@ Estrutura das telas (classes BEM do design system, estáveis entre deploys):
 - Fatura de outro mês: clicar na coluna do gráfico. O Highcharts decide o
   clique pela posição do ponteiro, então só um clique real de mouse funciona
   (clicar no rótulo ou disparar `click()` por JavaScript não faz nada). A
-  coluna selecionada fica com o preenchimento `...-60`. O card do topo nunca
-  muda: é sempre a fatura fechada.
+  coluna selecionada fica com o preenchimento `...-60`. O card do topo não
+  muda com o clique.
 - No carregamento, o gráfico destaca a fatura **aberta** enquanto a lista
   mostra a **fechada**. Por isso o destaque só vale depois de um clique, e a
   primeira coluna clicada nunca é a da fatura fechada.
@@ -97,6 +128,29 @@ Estrutura das telas (classes BEM do design system, estáveis entre deploys):
 
 - O título "Lançamentos na fatura" aparece antes das linhas; enquanto carrega,
   a tela mostra `orq-shimmer`. Pronto = linhas presentes.
+- Desde dezembro de 2026 `invoicesReducedList` manda `statementId` como texto e
+  a página da fatura completa o compara com um número: mostra "Fatura de mês",
+  "Status indisponível" e não pede os lançamentos. `APP_PATCH_SCRIPT` converte o
+  id antes de o app o ler.
+- "Conferir fatura completa" abre a fatura do card do topo, que pode ser a
+  aberta ou a fechada.
+- O firewall (Akamai) recusa com **403 em HTML** ("Access Denied"); a API do
+  BTG recusa em JSON. O primeiro para a ferramenta por 30 minutos. O segundo já
+  veio uma vez com a sessão boa: a ferramenta tenta de novo numa página nova e
+  só conclui que a sessão caiu depois de três seguidos. **401** é sessão perdida.
+- Sem `x-correlation-id` a API responde um 500 genérico.
+- A carteira de um dia passado vem com o ganho de **hoje** na renda fixa e com
+  custo e ganho zerados na bolsa. O ganho daquele dia é calculado aqui, com o
+  custo vindo do histórico diário do ativo.
+- Fim de mês: a carteira do dia e a evolução mensal divergem em até 0,7% quando
+  há cripto. São dois relatórios do banco; a ferramenta mostra cada um como veio.
+- Pedido de cripto: `valorOperacao` inclui a corretagem na compra e não inclui na
+  venda.
+- O histórico diário de um ativo chega com alguns dias de atraso.
+- `context.route()` do Playwright desliga o cache HTTP, e cada tela baixa o app
+  inteiro de novo (2 a 4 MB, contra menos de 200 KB). Imagens e fontes são
+  desligadas por flags do Chrome.
+- Com a sessão vencida, a tela abre primeiro e só depois o app vai para o login.
 - Grupos de lançamentos sem cabeçalho de dia continuam o dia anterior.
 - A parcela vem no fim do título do estabelecimento: `LOJA (3/10)`.
 - Datas sem ano: no extrato e nas compras, a ocorrência passada mais recente;

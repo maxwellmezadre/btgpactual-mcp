@@ -131,8 +131,3 @@ export function resolveMonth(label: string, now: Date): string | undefined {
   }
   return `${Math.floor(best / 12)}-${String((best % 12) + 1).padStart(2, "0")}`;
 }
-
-/** `YYYY-MM` key for grouping by invoice/statement month. */
-export function monthKey(isoDate: string): string {
-  return isoDate.slice(0, 7);
-}

@@ -28,11 +28,17 @@ export type ClientState = { tripped: boolean; calls: number; lastCallAt: number 
 export type BrowserClient = {
   /** Investments GET through the queue; relative paths resolve against the base url. */
   apiGet(path: string): Promise<ApiResult>;
+  /** One of the reports that take a POST body; see Bridge.apiPost. */
+  apiPost(path: string, body: unknown): Promise<ApiResult>;
   /** Banking screen render through the same queue and breaker. */
   render(path: string, opts: RenderOptions): Promise<RenderResult>;
   /** A click on the open screen. Never retried: clicking "next" twice skips a page. */
   interact(opts: InteractOptions): Promise<RenderResult>;
+  /** Extends the session through the app's own button; see Bridge.keepAlive. */
+  keepAlive(): Promise<void>;
   account(): string | null;
+  /** Is a browser open right now? */
+  running(): boolean;
   state(): ClientState;
   cooldownUntil(): number | null;
   close(): Promise<void>;
@@ -58,14 +64,16 @@ export const backoffMs = (attempt: number): number =>
   Math.min(BACKOFF_BASE_MS * 2 ** (attempt - 1), BACKOFF_MAX_MS);
 
 /**
- * Worth another try? A failed navigation (status 0), a 5xx, a 429 or a banking
- * screen that did not paint are transient. Any other 4xx is a verdict about the
- * request itself (wrong method, wrong path) and retrying it only burns calls. An expired session, a challenge and a changed
- * layout are verdicts: retrying wastes requests and deepens a block.
+ * Worth another try? A failed navigation (status 0), a 5xx, a 429, a 403 of the
+ * API (the firewall's own 403 is a CaptchaError) or a banking screen that did
+ * not paint are transient. Any other 4xx is a verdict about the request itself
+ * (wrong method, wrong path) and retrying it only burns calls. An expired
+ * session, a challenge and a changed layout are verdicts: retrying wastes
+ * requests and deepens a block.
  */
 export const isRetryable = (error: unknown): boolean =>
   (error instanceof HttpError &&
-    (error.status === 0 || error.status === 429 || error.status >= 500)) ||
+    (error.status === 0 || error.status === 403 || error.status === 429 || error.status >= 500)) ||
   error instanceof BankingRenderError;
 
 export function createBrowserClient(opts: ClientOptions, deps: ClientDeps = {}): BrowserClient {
@@ -154,6 +162,7 @@ export function createBrowserClient(opts: ClientOptions, deps: ClientDeps = {}):
           await sleep(wait);
           continue;
         }
+        if (error instanceof HttpError && error.status === 403) throw new AuthError(error.message);
         throw error;
       }
     }
@@ -165,10 +174,20 @@ export function createBrowserClient(opts: ClientOptions, deps: ClientDeps = {}):
         assertUsable();
         return attempt(path, () => bridge.apiGet(path));
       }),
+    apiPost: (path, body) =>
+      serial(() => {
+        assertUsable();
+        return attempt(path, () => bridge.apiPost(path, body));
+      }),
     render: (path, options) =>
       serial(() => {
         assertUsable();
         return attempt(path, () => bridge.render(path, options));
+      }),
+    keepAlive: () =>
+      serial(() => {
+        assertUsable();
+        return attempt("a renovação da sessão", () => bridge.keepAlive());
       }),
     interact: (options) =>
       serial(async () => {
@@ -184,6 +203,7 @@ export function createBrowserClient(opts: ClientOptions, deps: ClientDeps = {}):
         }
       }),
     account: () => bridge.account(),
+    running: () => bridge.running(),
     state: () => ({ tripped, calls, lastCallAt: Number.isFinite(lastCallAt) ? lastCallAt : null }),
     cooldownUntil: () => {
       const until = opts.cooldown?.get() ?? null;

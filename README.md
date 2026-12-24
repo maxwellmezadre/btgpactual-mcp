@@ -90,6 +90,7 @@ do banco aceita. A sessão fica em `~/.config/btgpactual-mcp/session.enc`
 ```sh
 btgpactual status                  # há sessão? de quando? (sem rede)
 btgpactual sync                    # baixa tudo para o cache (precisa de sessão ativa)
+btgpactual watch                   # sincroniza sozinho enquanto a sessão durar (~2 h por login)
 btgpactual balance                 # conta corrente e conta investimento
 btgpactual statement --direction out --from 2026-09-01
 btgpactual cards                   # limites e gasto do titular e do adicional
@@ -146,20 +147,23 @@ A tabela completa está em [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Tools
 
-São 15, iguais no MCP e no CLI.
+São 18, iguais no MCP e no CLI.
 
 | Tool | Comando | Rede |
 | --- | --- | --- |
 | `auth_status` | `status [--verify]` | não (1 requisição com `verify`) |
 | `login` | `login [--attach] [--fresh]` | abre o Chrome, ou uma aba do Ardia |
 | `doctor` | `doctor [--deep]` | não (1 requisição + 1 tela com `deep`) |
-| `sync` | `sync [--parts p] [--reparse]` | ~5 requisições + 2 telas e cliques (~1,5 min) |
+| `sync` | `sync [--parts p] [--reparse]` | ~20 requisições + 2 telas e cliques; mais na primeira vez, que lê todo o histórico |
 | `account_balance` | `balance` | não |
 | `account_statement` | `statement` | não |
 | `cards_list` | `cards` | não |
 | `invoice` | `invoice [--month m]` | não |
 | `invoice_transactions` | `transactions` | não |
-| `investments_position` | `positions` | não |
+| `investments_position` | `positions [--month m]` | não |
+| `investments_trades` | `trades` | não |
+| `investments_performance` | `performance` | não |
+| `investments_earnings` | `earnings` | não |
 | `investments_statement` | `inv-statement` | não |
 | `open_finance_summary` | `open-finance` | não |
 | `spending_summary` | `spending --by g` | não |
@@ -178,15 +182,17 @@ Parâmetros de cada uma em [docs/TOOLS.md](docs/TOOLS.md).
    cópia antes de o app carregar, e o app acorda logado.
 3. O canal de investimentos (`/investments/api/`) responde JSON. A ferramenta
    repete as chamadas de dentro da página, com os cabeçalhos de sessão que o
-   próprio app emitiu.
+   próprio app emitiu. O que já passou (a carteira de um mês fechado, os
+   negócios de um dia) é lido uma vez só, e os negócios de bolsa são conferidos
+   com a liquidação que aparece no extrato.
 4. O canal do banco (`/banking/api/`) é cifrado pelo app. Em vez de quebrar a
    cifra, a ferramenta abre as telas de cartões e da conta corrente e lê o
    HTML já desenhado. Na tela de cartões ela clica em cada mês do gráfico (com
    mouse de verdade) e só aceita a lista quando o próprio gráfico confirma o mês
    escolhido. As faturas que o gráfico já não mostra vêm da página "Fatura
-   completa": a ferramenta abre a da fatura fechada pelo link do app, pergunta
-   ao seletor desde quando existem faturas e lê cada mês que falta, conferindo
-   o mês no título de cada página. No extrato, avança página por página até o fim.
+   completa": na primeira vez a ferramenta abre uma pelo link do app e pergunta
+   ao seletor desde quando existem faturas; depois vai direto a cada mês que
+   falta, conferindo o mês no título de cada página. No extrato, avança página por página até o fim.
 5. Tudo vai para um SQLite local, com os valores em centavos inteiros e a
    resposta bruta guardada, para reprocessar sem rede quando um parser mudar.
 
@@ -211,11 +217,12 @@ Parâmetros de cada uma em [docs/TOOLS.md](docs/TOOLS.md).
 | [docs/TOOLS.md](docs/TOOLS.md) | Todas as tools e parâmetros (gerado) |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Variáveis, arquivos, registro no Claude Code |
 | [docs/LOGIN.md](docs/LOGIN.md) | Como a sessão é obtida, guardada e revogada |
+| [docs/VPS.md](docs/VPS.md) | Deixar rodando num servidor, com o login no computador |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Camadas, fluxo de uma pergunta, regras |
 | [docs/DATA-MODEL.md](docs/DATA-MODEL.md) | O que cada número significa, o cache, o que não existe |
 | [docs/INTERNAL-API.md](docs/INTERNAL-API.md) | Os dois canais do app e as telas lidas |
 | [docs/REDISCOVERY.md](docs/REDISCOVERY.md) | O que fazer quando o BTG mudar |
-| [docs/adr/](docs/adr/) | Decisões de arquitetura (13) |
+| [docs/adr/](docs/adr/) | Decisões de arquitetura (15) |
 
 ## Licença
 

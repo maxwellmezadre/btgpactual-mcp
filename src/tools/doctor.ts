@@ -3,9 +3,8 @@ import { parseCardsScreen } from "../btg/banking/cards.js";
 import { CARDS } from "../btg/banking/selectors.js";
 import { parseHome } from "../btg/investments/home.js";
 import { HOME } from "../btg/paths.js";
-import { PARSER_VERSION, type SnapshotKind } from "../cache/repo.js";
 import { resolveChrome } from "../session/chrome.js";
-import { presentMarkers } from "../session/snapshot.js";
+import { expiresAt, presentMarkers } from "../session/snapshot.js";
 import { defineTool } from "./define.js";
 
 // Layer-by-layer diagnosis, in the order a request travels: config, session,
@@ -13,7 +12,6 @@ import { defineTool } from "./define.js";
 // screen. It says WHICH layer broke instead of "something failed".
 
 type Check = { name: string; ok: boolean | null; detail?: string; hint?: string };
-const KINDS: SnapshotKind[] = ["home", "balance_detail", "allocation", "investment_statement", "future", "cards_screen", "statement_page"];
 const msg = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export const doctor = defineTool({
@@ -34,11 +32,12 @@ export const doctor = defineTool({
       const data = ctx.session.load();
       const markers = data ? presentMarkers(data) : [];
       sessionOk = markers.length > 0;
+      const late = data !== null && ctx.now() >= expiresAt(data);
       checks.push({
         name: "session",
-        ok: sessionOk,
-        detail: data ? `${markers.length} marcador(es), salva há ${Math.floor((ctx.now() - data.savedAt) / 3_600_000)}h` : "nenhuma",
-        ...(sessionOk ? {} : { hint: "Rode `login`." }),
+        ok: sessionOk && !late,
+        detail: data ? `${markers.length} marcador(es), ${late ? "venceu" : "vence"} em ${new Date(expiresAt(data)).toLocaleString("pt-BR")}` : "nenhuma",
+        ...(sessionOk && !late ? {} : { hint: "Rode `login`. O cache continua respondendo." }),
       });
     } catch (error) {
       checks.push({ name: "session", ok: false, detail: msg(error), hint: "Rode `login` (a chave ou o arquivo mudou)." });
@@ -47,15 +46,12 @@ export const doctor = defineTool({
     try {
       const repo = ctx.cache();
       const stats = repo.stats();
-      const stale = KINDS.filter((kind) => {
-        const snap = repo.getSnapshot(kind);
-        return snap !== null && snap.parserVersion < PARSER_VERSION;
-      });
+      const stale = repo.staleSnapshots();
       checks.push({
         name: "cache",
-        ok: stale.length === 0,
+        ok: stale === 0,
         detail: `${stats.invoiceLines} lançamento(s) de fatura, ${stats.statementEntries} do extrato, último sync ${stats.lastSync ?? "nunca"}`,
-        ...(stale.length ? { hint: `Parsers mudaram para ${stale.join(", ")}: rode \`sync\` com reparse.` } : {}),
+        ...(stale ? { hint: `${stale} tela(s) lida(s) por um parser antigo: rode \`sync\` com reparse.` } : {}),
       });
     } catch (error) {
       checks.push({ name: "cache", ok: false, detail: msg(error) });

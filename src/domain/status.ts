@@ -44,11 +44,3 @@ export function holderOf(description: string | null | undefined): {
   const match = /adicional de\s+(.+?)(?:[.;]|$)/i.exec(text);
   return match?.[1] ? { holder: "adicional", holderName: match[1].trim() } : { holder: "adicional" };
 }
-
-/** Sign of a statement entry from its wording (Pix enviado/pago = out, recebido = in). */
-export function statementDirection(description: string | null | undefined): -1 | 1 | 0 {
-  const text = stripAccents(description ?? "").toLowerCase();
-  if (/recebid|credito|entrada|estorno|devolucao/.test(text)) return 1;
-  if (/enviad|pago|pagamento|debito|saida|compra|saque/.test(text)) return -1;
-  return 0;
-}

@@ -15,7 +15,7 @@ import type {
 // tools turn cents into reais at their edge.
 
 /** Bump when a parser changes what it extracts; `sync --reparse` rebuilds from raw. */
-export const PARSER_VERSION = 3;
+export const PARSER_VERSION = 4;
 
 export type BaseSnapshotKind =
   | "home"
@@ -31,7 +31,17 @@ export type SnapshotKind =
   | BaseSnapshotKind
   | `cards_month:${string}`
   | `statement_page:${number}`
-  | `invoice_full:${string}`;
+  | `invoice_full:${string}`
+  // The history of the investments (cache/investments.ts): days are YYYY-MM-DD.
+  | "performance"
+  | "operations"
+  | "evolution"
+  | "earnings"
+  | `class_performance:${string}`
+  | `position_on:${string}`
+  | `trade_days:${string}`
+  | `trades_on:${string}:${string}`
+  | `asset_history:${string}`;
 
 export type Snapshot<T> = { data: T; capturedAt: string; parserVersion: number; raw: string | null };
 
@@ -128,12 +138,13 @@ export function createCacheRepo(db: Database, now: () => number) {
   }
 
   return {
-    putSnapshot(kind: SnapshotKind, data: unknown, raw: string | null): void {
+    /** `capturedAt`: when the payload left the bank. A reparse keeps it, or `asOf` would claim fresh data. */
+    putSnapshot(kind: SnapshotKind, data: unknown, raw: string | null, capturedAt: string = iso()): void {
       db.query(
         `INSERT INTO snapshots (kind, captured_at, parser_version, data, raw) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(kind) DO UPDATE SET captured_at = excluded.captured_at,
            parser_version = excluded.parser_version, data = excluded.data, raw = excluded.raw`,
-      ).run(kind, iso(), PARSER_VERSION, JSON.stringify(data), raw);
+      ).run(kind, capturedAt, PARSER_VERSION, JSON.stringify(data), raw);
     },
 
     /** Kinds stored under a prefix, e.g. every `cards_month:` screen. */
@@ -245,6 +256,21 @@ export function createCacheRepo(db: Database, now: () => number) {
       });
     },
 
+    /** Pages past the end of a complete walk belong to an older, longer statement; a reparse would revive their rows. */
+    dropStatementPagesAfter(page: number): void {
+      db.query("DELETE FROM snapshots WHERE kind LIKE 'statement_page:%' AND CAST(substr(kind, 16) AS INTEGER) > ?").run(page);
+    },
+
+    /** Snapshots written by an older parser that `sync --reparse` can rebuild. */
+    staleSnapshots(): number {
+      return (db.query("SELECT COUNT(*) AS n FROM snapshots WHERE parser_version < ? AND raw IS NOT NULL").get(PARSER_VERSION) as { n: number }).n;
+    },
+
+    /** The app's ids stopped matching the months: the next sync asks the app again. */
+    forgetStatementIds(): void {
+      db.query("UPDATE invoices SET statement_id = NULL").run();
+    },
+
     replaceInvoiceHolders(month: string, holders: HolderTotal[]): void {
       inTx(db, () => {
         db.query("DELETE FROM invoice_holders WHERE month = ?").run(month);
@@ -329,7 +355,8 @@ export function createCacheRepo(db: Database, now: () => number) {
 
     stats() {
       const count = (table: string) => (db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
-      const snapshots = db.query("SELECT kind, captured_at FROM snapshots").all() as Array<{ kind: string; captured_at: string }>;
+      // One line per source: a month, a day or a ticker of a source is not worth naming here.
+      const snapshots = db.query("SELECT kind, captured_at FROM snapshots WHERE instr(kind, ':') = 0").all() as Array<{ kind: string; captured_at: string }>;
       const monthsWithLines = (db.query("SELECT COUNT(DISTINCT invoice_month) AS n FROM invoice_lines").get() as { n: number }).n;
       return {
         invoices: count("invoices"),

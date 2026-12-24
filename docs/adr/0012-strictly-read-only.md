@@ -17,4 +17,5 @@ tira do servidor até o que grava localmente (`login`, `sync`, `export`).
 ## Consequências
 
 Perguntas como "pague a fatura" ou "faça um Pix" não têm tool, por desenho.
-O `verify` confere essas recusas a cada execução do CI.
+Três relatórios que só existem por POST têm uma lista fechada própria
+([ADR-0014](0014-read-only-posts.md)). O `verify` confere essas recusas a cada execução do CI.

@@ -1,16 +1,14 @@
 import { Type } from "@sinclair/typebox";
 import { HOME } from "../btg/paths.js";
 import { AuthError, BankingRenderError, CaptchaError, HttpError } from "../core/errors.js";
-import { hasLiveSession, presentMarkers } from "../session/snapshot.js";
+import { expiresAt, hasLiveSession, presentMarkers } from "../session/snapshot.js";
+import { watchStatus } from "../session/watch-state.js";
 import { compactObject, defineTool } from "./define.js";
 
 // Session diagnostics. Free by default: it reads the local snapshot and says
 // nothing that could not be derived from it, never a secret value. `verify:
 // true` spends exactly one investments request to confirm the app still
 // accepts the session.
-
-/** Observed live: a BTG web session dies about one hour after login, used or not. */
-export const LIKELY_EXPIRED_HOURS = 1;
 
 export type AuthStatus = {
   loggedIn: boolean;
@@ -23,9 +21,13 @@ export type AuthStatus = {
   userAgent: string | null;
   savedAt: string | null;
   ageHours: number | null;
+  /** One hour after the login or the last renewal (`btgpactual watch`). */
+  expiresAt: string | null;
   breaker: "ok" | "tripped";
   cooldownUntil: string | null;
   browserRunning: boolean;
+  /** What `btgpactual watch` is doing on this machine; absent when it never ran. */
+  watch?: NonNullable<ReturnType<typeof watchStatus>>;
   hint?: string;
 };
 
@@ -35,7 +37,8 @@ export const authStatus = defineTool({
     "Diz se há uma sessão do BTG salva e o que ela cobre (marcadores de sessão presentes, conta de " +
     "investimento, idade, navegador de origem) sem usar a rede. Com verify=true gasta 1 requisição " +
     "ao canal investments para confirmar que o app ainda aceita a sessão. Nunca mostra valores de " +
-    "token. Comece por aqui quando outra tool reclamar de sessão.",
+    "token. `watch` conta o que o `btgpactual watch` está fazendo: última leitura completa, próxima rodada, " +
+    "telas que falharam. Comece por aqui quando outra tool reclamar de sessão.",
   readOnly: true,
   input: Type.Object({
     verify: Type.Optional(
@@ -54,6 +57,7 @@ export const authStatus = defineTool({
     }
 
     const cooldown = client.cooldownUntil();
+    const watch = watchStatus(ctx.cache());
     const base: AuthStatus = {
       loggedIn: data !== null && hasLiveSession(data),
       sessionFile: config.sessionPath,
@@ -62,9 +66,11 @@ export const authStatus = defineTool({
       userAgent: data?.userAgent ?? null,
       savedAt: data ? new Date(data.savedAt).toISOString() : null,
       ageHours: data ? Math.floor((ctx.now() - data.savedAt) / 3_600_000) : null,
+      expiresAt: data ? new Date(expiresAt(data)).toISOString() : null,
       breaker: client.state().tripped ? "tripped" : "ok",
       cooldownUntil: cooldown === null ? null : new Date(cooldown).toISOString(),
-      browserRunning: client.state().calls > 0,
+      browserRunning: client.running(),
+      ...(watch ? { watch } : {}),
     };
 
     if (loadError) return compactObject({ ...base, loggedIn: false, error: loadError });
@@ -81,8 +87,8 @@ export const authStatus = defineTool({
       return compactObject({
         ...base,
         hint:
-          (base.ageHours ?? 0) >= LIKELY_EXPIRED_HOURS
-            ? `Sessão salva há ${base.ageHours}h; o BTG costuma expirar a sessão em cerca de ${LIKELY_EXPIRED_HOURS}h. Confirme com verify=true; o cache continua respondendo.`
+          ctx.now() >= expiresAt(data)
+            ? "A sessão passou do prazo: o BTG costuma expirar em cerca de 1h sem renovação. Confirme com verify=true; o cache continua respondendo."
             : undefined,
       });
     }

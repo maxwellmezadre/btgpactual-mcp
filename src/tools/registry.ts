@@ -6,7 +6,14 @@ import { cardsList, invoice, invoiceTransactions } from "./cards.js";
 import type { ToolDef } from "./define.js";
 import { doctor } from "./doctor.js";
 import { exportData } from "./export.js";
-import { investmentsPosition, investmentsStatement, openFinanceSummary } from "./investments.js";
+import {
+  investmentsEarnings,
+  investmentsPerformance,
+  investmentsPosition,
+  investmentsStatement,
+  investmentsTrades,
+  openFinanceSummary,
+} from "./investments.js";
 import { login } from "./login.js";
 import { rawGet } from "./raw.js";
 import { sync } from "./sync.js";
@@ -31,6 +38,9 @@ export const allTools: ToolDef[] = [
   // Investments and open finance
   investmentsPosition,
   investmentsStatement,
+  investmentsTrades,
+  investmentsPerformance,
+  investmentsEarnings,
   openFinanceSummary,
   // Analytics
   spendingSummary,
@@ -45,8 +55,4 @@ export const allTools: ToolDef[] = [
  */
 export function activeTools(config: Pick<Config, "readOnly">): ToolDef[] {
   return config.readOnly ? allTools.filter((tool) => tool.readOnly) : allTools;
-}
-
-export function toolByName(name: string): ToolDef | undefined {
-  return allTools.find((tool) => tool.name === name);
 }

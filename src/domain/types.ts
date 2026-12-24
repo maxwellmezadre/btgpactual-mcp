@@ -207,12 +207,87 @@ export type Allocation = {
   warnings: string[];
 };
 
-/** A statement/future line. The element shape is not confirmed yet, so `raw` keeps it whole. */
+/** A statement/future line. `raw` keeps it whole: the shape of a future line is not confirmed yet. */
 export type StatementLine = {
   date: string | null;
   description: string | null;
   amountCents: number | null;
+  /** Balance of the account right after this line. */
+  balanceCents: number | null;
   raw: unknown;
+};
+
+/** A purchase, sale, application or redemption. */
+export type Trade = {
+  id: string;
+  date: string | null;
+  settlementDate: string | null;
+  /** Null for what is neither (a conversion, a corporate event). */
+  side: "buy" | "sell" | null;
+  /** The bank's word for it: Compra, Venda, Aplicação, Resgate... */
+  operation: string;
+  product: string;
+  asset: string;
+  issuer: string | null;
+  maturityDate: string | null;
+  quantity: number | null;
+  unitPrice: number | null;
+  /** Quantity x price. */
+  grossCents: number | null;
+  costsCents: number | null;
+  /** What left the account on a purchase or came in on a sale: gross with the costs applied. */
+  netCents: number | null;
+  status: string;
+  /** False for a request that was not (or not yet) carried out. */
+  done: boolean;
+};
+
+export type PortfolioMonth = {
+  /** Last day covered: the end of the month, or today. */
+  date: string;
+  openingCents: number | null;
+  /** Money in minus money out. */
+  contributionsCents: number | null;
+  inCents: number | null;
+  outCents: number | null;
+  gainCents: number | null;
+  taxesCents: number | null;
+  closingCents: number | null;
+};
+
+export type ClassMonth = {
+  date: string;
+  percent: number | null;
+  gainCents: number | null;
+  contributionsCents: number | null;
+  accumulatedPercent: number | null;
+  accumulatedGainCents: number | null;
+  benchmarks: Array<{ name: string; percent: number | null; accumulatedPercent: number | null }>;
+};
+
+export type Earning = {
+  id: string;
+  asset: string;
+  name: string | null;
+  issuer: string | null;
+  assetType: string | null;
+  /** Dividendo, JCP, Cupom, Amortização (principal coming back, not income)... */
+  type: string;
+  status: string;
+  expected: boolean;
+  paymentDate: string | null;
+  quantity: number | null;
+  netCents: number | null;
+  incomeTaxCents: number | null;
+  iofCents: number | null;
+};
+
+export type AssetDay = {
+  date: string;
+  quantity: number | null;
+  averagePrice: number | null;
+  grossCents: number | null;
+  investedCents: number | null;
 };
 
 export type InvestmentStatement = {

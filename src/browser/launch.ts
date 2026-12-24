@@ -24,6 +24,10 @@ export type PlaywrightLaunchOptions = {
  * one session is a bot signal. `--disable-blink-features=AutomationControlled`
  * zeroes `navigator.webdriver`, which headless Chrome sets even without
  * `--enable-automation`.
+ *
+ * Images and web fonts are turned off by flag, not with `context.route()`:
+ * routing disables the HTTP cache, and every screen would download the whole
+ * app again (2 to 4 MB instead of under 200 KB).
  */
 export function launchOptions(opts: LaunchOptions): PlaywrightLaunchOptions {
   return {
@@ -33,7 +37,11 @@ export function launchOptions(opts: LaunchOptions): PlaywrightLaunchOptions {
     locale: opts.locale,
     timezoneId: opts.timezoneId,
     viewport: { width: 1440, height: 900 },
-    args: ["--disable-blink-features=AutomationControlled"],
+    args: [
+      "--disable-blink-features=AutomationControlled",
+      "--blink-settings=imagesEnabled=false",
+      "--disable-remote-fonts",
+    ],
     ignoreDefaultArgs: ["--enable-automation"],
   };
 }
@@ -43,11 +51,26 @@ export function isProfileLocked(error: unknown): boolean {
   return /ProcessSingleton|SingletonLock/.test((error as Error)?.message ?? "");
 }
 
+/** Deletes `dir` once the browser is gone. A leftover file is not worth taking the process down. */
+function discardOnClose(context: { on(event: "close", listener: () => void): unknown }, dir: string): void {
+  context.on("close", () => {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Chrome may still be writing; the next close gets it.
+    }
+  });
+}
+
 export const launchWithPlaywright: LaunchBrowser = async (opts) => {
   const { chromium } = await import("playwright-core");
   const launch = (dir: string) => chromium.launchPersistentContext(dir, launchOptions(opts) as never);
   try {
-    return (await launch(opts.profileDir)) as never;
+    const context = await launch(opts.profileDir);
+    // Chrome writes sessionStorage to disk: the live token in the clear, and 3 MB
+    // more on every run. The bridge restores it from the encrypted snapshot anyway.
+    discardOnClose(context, join(opts.profileDir, "Default", "Session Storage"));
+    return context as never;
   } catch (error) {
     if (!isProfileLocked(error)) throw error;
     // The session lives in the snapshot the bridge restores, not in the
@@ -55,7 +78,7 @@ export const launchWithPlaywright: LaunchBrowser = async (opts) => {
     // leaves the temp dir behind for the OS to reap.
     const dir = mkdtempSync(join(tmpdir(), "btgpactual-profile-"));
     const context = await launch(dir);
-    context.on("close", () => rmSync(dir, { recursive: true, force: true }));
+    discardOnClose(context, dir);
     return context as never;
   }
 };

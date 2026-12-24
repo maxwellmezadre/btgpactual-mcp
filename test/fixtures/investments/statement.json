@@ -7,10 +7,31 @@
   "availableBalance": 120,
   "transactionsGrouped": [
     {
-      "date": "2026-01-10",
+      "transationDate": "2026-01-12T00:00:00",
       "transactions": [
-        { "description": "RESGATE EXEMPLO", "value": 50 },
-        { "description": "TAXA EXEMPLO", "value": -30, "date": "2026-01-11" }
+        {
+          "dateTransaction": "2026-01-12T00:00:00",
+          "description": "LIQ BOLSA (Operacoes)- Pregão:08/01/2026",
+          "subDescription": "",
+          "value": -30,
+          "balance": 120,
+          "operation": "D",
+          "launchNumber": 2
+        }
+      ]
+    },
+    {
+      "transationDate": "2026-01-10T00:00:00",
+      "transactions": [
+        {
+          "dateTransaction": "2026-01-10T00:00:00",
+          "description": "RESGATE EXEMPLO",
+          "subDescription": "",
+          "value": 50,
+          "balance": 150,
+          "operation": "C",
+          "launchNumber": 1
+        }
       ]
     }
   ],

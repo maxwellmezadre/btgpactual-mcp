@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { RESTORE_MARKER } from "../src/browser/capture.js";
 import { createBridge } from "../src/browser/transport.js";
-import { AuthError, BankingRenderError, HttpError } from "../src/core/errors.js";
+import { OPERATIONS, earningsHistory } from "../src/btg/paths.js";
+import { AuthError, BankingRenderError, CaptchaError, HttpError } from "../src/core/errors.js";
 import { createMemorySessionStore } from "../src/session/store.js";
 import { type FakeScenario, fakeClock, makeFakeBrowser, sampleSession, silentLogger } from "./helpers.js";
 
@@ -57,7 +58,7 @@ describe("bridge", () => {
     expect(result.body).toBe('{"balance":10}');
     // restore runs before capture, both before the app boots.
     expect(fake.initScripts[0]?.startsWith(RESTORE_MARKER)).toBe(true);
-    expect(fake.initScripts.length).toBe(2);
+    expect(fake.initScripts.length).toBe(3);
     expect(bridge.account()).toBe("123456");
   });
 
@@ -237,11 +238,110 @@ describe("bridge", () => {
     expect(bridge.running()).toBe(false);
   });
 
+  test("a session that ends while the screen loads is an AuthError at once, not a screen that did not paint", async () => {
+    let polls = 0;
+    const { bridge, clock } = wire({
+      ready: () => (polls++, false),
+      redirect: () => (polls > 1 ? "https://app.btgpactual.com/login" : undefined),
+    });
+    const start = clock.now();
+    await expect(bridge.render("/cartoes", { readySelector: ".x" })).rejects.toThrow(AuthError);
+    expect(clock.now() - start).toBeLessThan(baseConfig.renderTimeoutMs);
+    expect(bridge.running()).toBe(false);
+  });
+
+  test("the firewall's refusal (403 in HTML) is a challenge; the API's own 403 asks for a fresh page", async () => {
+    const denied = "<HTML><HEAD>\n<TITLE>Access Denied</TITLE>";
+    const page = wire({ pageStatus: 403 });
+    await expect(page.bridge.render("/cartoes", { readySelector: ".x" })).rejects.toThrow(CaptchaError);
+    const firewall = wire({ api: (url) => ({ status: 403, url, body: denied }) });
+    await expect(firewall.bridge.apiGet("/investments/api/x")).rejects.toThrow(CaptchaError);
+    const api = wire({ api: (url) => ({ status: 403, url, body: '{"error":"forbidden"}' }) });
+    await expect(api.bridge.apiGet("/investments/api/x")).rejects.toMatchObject({ name: "HttpError", status: 403 });
+    expect(api.bridge.running()).toBe(false);
+  });
+
+  test("apiPost sends the filter to a known report and refuses any other path before opening the browser", async () => {
+    const { bridge, fake } = wire();
+    for (const path of [`${OPERATIONS}/cancel`, "/investments/medium/capital-gain/averageprice/depositos/account", `${earningsHistory("1")}/x`]) {
+      await expect(bridge.apiPost(path, {})).rejects.toThrow(/POST recusado/);
+    }
+    expect(bridge.running()).toBe(false);
+    await bridge.apiPost(earningsHistory("123456"), { page: 1 });
+    const sent = fake.apiScripts.at(-1) ?? "";
+    expect(sent).toContain('"body":"{\\"page\\":1}"');
+    expect(sent).toContain('"content-type":"application/json"');
+    expect(sent).toContain('"x-skip-crypto":"x-skip-crypto"');
+    await bridge.apiGet("/investments/api/x");
+    expect(fake.apiScripts.at(-1)).not.toContain('"body"');
+    expect(fake.apiScripts.at(-1)).not.toContain("x-skip-crypto");
+  });
+
+  test("a network failure inside the page is transient, like a failed navigation", async () => {
+    const { bridge } = wire({
+      api: () => {
+        throw new Error("TypeError: Failed to fetch");
+      },
+    });
+    await expect(bridge.apiGet("/investments/api/x")).rejects.toMatchObject({ name: "HttpError", status: 0 });
+  });
+
+  test("keepAlive presses the app's button, moves the deadline 20 minutes and leaves no page behind", async () => {
+    const storage = { _a: "tok-abcdefgh", _sessionExpire: '{"time":3600000,"timeFinish":1,"timeModal":2}' };
+    const { bridge, fake, session, clock } = wire({}, {}, sampleSession({ storage }));
+    await bridge.keepAlive();
+    expect(fake.clicks).toEqual([[30, 40]]);
+    expect(bridge.running()).toBe(false); // an open page would log the session out five minutes later
+    expect(session.data?.savedAt).toBe(clock.now());
+    const saved = JSON.parse(session.data?.storage._sessionExpire ?? "");
+    expect(saved.timeFinish).toBe(clock.now() + 20 * 60_000);
+    expect(saved.timeModal - saved.timeFinish).toBe(3_300_000); // how the app's own timer is armed
+  });
+
+  test("a refused keepAlive is an AuthError, saves nothing and closes the page", async () => {
+    const { bridge, session } = wire({ idle: { status: 401 } });
+    await expect(bridge.keepAlive()).rejects.toThrow(AuthError);
+    expect(session.data?.savedAt).toBe(1_700_000_000_000);
+    expect(bridge.running()).toBe(false);
+  });
+
+  test("keepAlive without the app's timer fails as transient, not as a lost session", async () => {
+    const { bridge } = wire({ idle: { armed: false } });
+    await expect(bridge.keepAlive()).rejects.toThrow(BankingRenderError);
+    expect(bridge.running()).toBe(false);
+  });
+
+  test("keepAlive never writes over a login made meanwhile", async () => {
+    const relogin = sampleSession({ storage: { _a: "tok-relogin-cc" }, savedAt: 42 });
+    let polls = 0;
+    const { bridge, session } = wire({
+      capture: () => {
+        if (polls++ === 0) session.save(relogin);
+        return { headers: { authorization_code: "tok-abcdefgh", sessionid: "sid-abcdefgh" }, account: "123456", seen: 1 };
+      },
+    });
+    await bridge.keepAlive();
+    expect(session.data).toEqual(relogin);
+  });
+
   test("mirrors a refreshed snapshot back to the store", async () => {
     const { bridge, session } = wire({
       dump: { storage: { _a: "tok-abcdefgh", sessionid: "sid-abcdefgh", fresh: "rotated-xyz" }, local: {} },
     });
     await bridge.apiGet("/investments/api/x");
     expect(session.data?.storage.fresh).toBe("rotated-xyz");
+  });
+
+  test("the mirror never writes over a login made meanwhile", async () => {
+    const relogin = sampleSession({ storage: { _a: "tok-relogin-cc" }, savedAt: 42 });
+    const { bridge, session } = wire({
+      dump: { storage: { _a: "tok-abcdefgh", fresh: "rotated-xyz" }, local: {} },
+      capture: () => {
+        session.save(relogin);
+        return { headers: { authorization_code: "tok-abcdefgh", sessionid: "sid-abcdefgh" }, account: "123456", seen: 1 };
+      },
+    });
+    await bridge.apiGet("/investments/api/x");
+    expect(session.data).toEqual(relogin);
   });
 });

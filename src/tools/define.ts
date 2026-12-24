@@ -37,16 +37,6 @@ export class ToolInputError extends Error {
   }
 }
 
-/** Applies the BTG_COMPACT default when the caller omitted `compact`. */
-function withDefaults(tool: ToolDef, args: unknown, ctx: Ctx): unknown {
-  if (!ctx.config.compact) return args;
-  const properties = (tool.input as { properties?: Record<string, unknown> }).properties;
-  if (!properties || !("compact" in properties)) return args;
-  const record = args as Record<string, unknown>;
-  if (record.compact !== undefined) return args;
-  return { ...record, compact: true };
-}
-
 export async function runTool(tool: ToolDef, rawArgs: unknown, ctx: Ctx): Promise<unknown> {
   if (!Value.Check(tool.input, rawArgs)) {
     const problems = [...Value.Errors(tool.input, rawArgs)].map(
@@ -54,7 +44,7 @@ export async function runTool(tool: ToolDef, rawArgs: unknown, ctx: Ctx): Promis
     );
     throw new ToolInputError(tool.name, problems);
   }
-  return tool.run(withDefaults(tool, rawArgs, ctx) as Static<TObject>, ctx);
+  return tool.run(rawArgs as Static<TObject>, ctx);
 }
 
 /** Drops `undefined` values so tool outputs and CLI args stay tidy. */

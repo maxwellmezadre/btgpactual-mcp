@@ -2,12 +2,12 @@ import { ParseError } from "../../core/errors.js";
 import type { FutureTransactions, InvestmentStatement, StatementLine } from "../../domain/types.js";
 import { arr, cents, first, isoDay, obj, str } from "./json.js";
 
-// Investment account statement and future transactions. The totals are
-// confirmed against a live capture; the LINE shape is not yet (the captured
-// period had no movement), so each line is read best-effort by common field
-// names and kept whole in `raw`. When a populated capture exists, tighten this.
+// Investment account statement and future transactions. The statement is
+// confirmed against a live capture (`dateTransaction`, `value`, `balance`). A
+// future line is not (the list was always empty), so lines are read best-effort
+// by common field names and kept whole in `raw`.
 
-const DATE_KEYS = ["date", "transactionDate", "movementDate", "liquidationDate", "settlementDate", "referenceDate"];
+const DATE_KEYS = ["dateTransaction", "date", "transactionDate", "movementDate", "liquidationDate", "settlementDate", "referenceDate"];
 const DESCRIPTION_KEYS = ["description", "historic", "history", "name", "title", "transactionDescription"];
 const AMOUNT_KEYS = ["value", "amount", "financialValue", "netValue", "grossValue", "totalValue"];
 
@@ -17,6 +17,7 @@ export function parseLine(value: unknown): StatementLine {
     date: first(line, DATE_KEYS, isoDay),
     description: first(line, DESCRIPTION_KEYS, str),
     amountCents: first(line, AMOUNT_KEYS, cents),
+    balanceCents: cents(line.balance),
     raw: value,
   };
 }

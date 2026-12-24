@@ -5,7 +5,7 @@ import { createBridge } from "./browser/transport.js";
 import type { LaunchBrowser } from "./browser/types.js";
 import { openCache } from "./cache/db.js";
 import { type CacheRepo, createCacheRepo } from "./cache/repo.js";
-import { type Config, loadConfig } from "./config.js";
+import type { Config } from "./config.js";
 import { type Logger, createLogger } from "./core/logger.js";
 import { type SessionStore, createSessionStore } from "./session/store.js";
 
@@ -105,6 +105,3 @@ export function createContext(config: Config, deps: ContextDeps = {}): Ctx {
     },
   };
 }
-
-/** Convenience for the entry points: load the env config and wire everything. */
-export const contextFromEnv = (): Ctx => createContext(loadConfig());

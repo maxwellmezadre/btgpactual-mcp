@@ -11,7 +11,6 @@ inválidos são reportados todos de uma vez, na partida.
 | `BTG_SESSION_KEY` | `session.key` gerada (0600) | Chave AES-256 da sessão, base64 de 32 bytes (`openssl rand -base64 32`) |
 | `BTG_EXPORT_DIR` | `~/Downloads/btgpactual-export` | Único diretório onde `export` grava |
 | `BTG_READ_ONLY` | `0` | `1` não registra `login`, `sync` nem `export` |
-| `BTG_COMPACT` | `0` | Sem efeito nesta versão (nenhuma tool tem modo compacto) |
 | `BTG_ACCOUNT` | descoberta no sync | Número da conta de investimento, se a descoberta falhar |
 | `BTG_BROWSER_CHANNEL` | `chrome` | `chrome`, `chromium` ou `msedge` |
 | `BTG_LOGIN_BROWSER` | `ardia` se for o navegador padrão do macOS, senão `chrome` | Onde o `login` abre: uma aba do Ardia ou a janela do Chrome |
@@ -21,7 +20,7 @@ inválidos são reportados todos de uma vez, na partida.
 | `BTG_MIN_INTERVAL_MS` | `1500` | Intervalo mínimo entre chamadas ao BTG |
 | `BTG_JITTER_MS` | `1500` | Variação aleatória somada ao intervalo |
 | `BTG_PAGE_TIMEOUT_MS` | `45000` | Tempo para abrir uma página |
-| `BTG_RENDER_TIMEOUT_MS` | `20000` | Tempo para uma tela mostrar as linhas |
+| `BTG_RENDER_TIMEOUT_MS` | `40000` | Tempo para uma tela mostrar as linhas |
 | `BTG_BASE_URL` | `https://app.btgpactual.com` | Só para testes |
 | `BTG_LOCALE` | `pt-BR` | Idioma do navegador |
 | `BTG_TIMEZONE` | `America/Sao_Paulo` | Fuso do navegador |

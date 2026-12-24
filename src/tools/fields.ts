@@ -2,13 +2,6 @@ import { Type } from "@sinclair/typebox";
 
 // Schema fragments shared by several tools, so a description is written once.
 
-export const compactField = Type.Optional(
-  Type.Boolean({
-    description:
-      "Devolve apenas os campos essenciais, para economizar contexto (default BTG_COMPACT)",
-  }),
-);
-
 export const dayField = (description: string) =>
   Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$", description }));
 

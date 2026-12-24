@@ -85,6 +85,10 @@ export async function runLogin(ctx: Ctx, opts: LoginOptions = {}, deps: LoginDep
     report("O comando `ardia` não está instalado. Vou usar a janela do Chrome.");
   }
 
+  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY && !deps.launch) {
+    throw new LoginError("Esta máquina não tem tela. Rode `btgpactual login` no seu computador (veja docs/VPS.md).");
+  }
+
   let launched: ReturnType<LaunchChrome> | null = null;
   if (!(await probe(endpoint))) {
     const binary = (deps.resolveBinary ?? (() => resolveChrome(config.browserChannel, config.chromePath)))();

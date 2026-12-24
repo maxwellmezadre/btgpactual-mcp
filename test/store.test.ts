@@ -36,7 +36,6 @@ describe("session store", () => {
     store.save(data);
     const loaded = store.load();
     expect(loaded).toEqual(data);
-    expect(store.mtimeMs()).toBeGreaterThan(0);
   });
 
   test("peekSecrets exposes storage and local values for redaction", () => {

@@ -2,6 +2,8 @@ import {
   API_FETCH_MARKER,
   CAPTURE_MARKER,
   EXTRACT_MARKER,
+  IDLE_BUTTON_SCRIPT,
+  IDLE_OPEN_SCRIPT,
   READ_CAPTURE_MARKER,
   READY_MARKER,
   RESTORE_MARKER,
@@ -13,7 +15,6 @@ import type {
   LaunchBrowser,
   PageLike,
   RenderResult,
-  RouteLike,
 } from "../src/browser/types.js";
 import type { Logger } from "../src/core/logger.js";
 import type { SessionData } from "../src/session/snapshot.js";
@@ -57,6 +58,10 @@ export const sampleSession = (over: Partial<SessionData> = {}): SessionData => (
 export type FakeScenario = {
   /** Map a requested url to the url the page "lands" on (simulate login redirect). */
   landingFor?: (url: string) => string;
+  /** Where the page is now, when the app moves on its own after loading. */
+  redirect?: () => string | undefined;
+  /** HTTP status of the page itself. */
+  pageStatus?: number;
   /** What the capture hook reports; a function sees the poll number (to script races). */
   capture?: CaptureState | ((poll: number) => CaptureState);
   /** Investments GET response. */
@@ -70,6 +75,8 @@ export type FakeScenario = {
   /** Answers for interact(): where the control is, and whether the screen changed yet. */
   locate?: () => { x: number; y: number } | null;
   done?: (poll: number) => boolean;
+  /** The app's inactivity dialog: did its timer arm, and what does the keep-alive answer? */
+  idle?: { armed?: boolean; status?: number };
 };
 
 export type FakeBrowser = {
@@ -115,6 +122,7 @@ export function makeFakeBrowser(scenario: FakeScenario = {}): FakeBrowser {
     },
   };
   let donePolls = 0;
+  let idlePolls = 0;
   const defaultCapture: CaptureState = {
     headers: { authorization_code: "tok-abcdefgh", sessionid: "sid-abcdefgh" },
     account: "123456",
@@ -131,9 +139,14 @@ export function makeFakeBrowser(scenario: FakeScenario = {}): FakeBrowser {
     goto: (url) => {
       landed = scenario.landingFor ? scenario.landingFor(url) : url;
       fake.gotos.push(landed);
-      return Promise.resolve();
+      return Promise.resolve({ status: () => scenario.pageStatus ?? 200 });
     },
-    url: () => landed,
+    url: () => scenario.redirect?.() ?? landed,
+    waitForResponse: async (match) => {
+      const response = { url: () => "https://app.btgpactual.com/banking/api/auth/v1/keep-alive", status: () => scenario.idle?.status ?? 200 };
+      if (!match(response)) throw new Error("Timeout");
+      return response;
+    },
     keyboard: {
       type: async (text: string) => {
         fake.typed.push(text);
@@ -165,6 +178,8 @@ export function makeFakeBrowser(scenario: FakeScenario = {}): FakeBrowser {
         );
       }
       if (script === "navigator.userAgent") return Promise.resolve("Mozilla/5.0 Test");
+      if (script === IDLE_OPEN_SCRIPT) return Promise.resolve(scenario.idle?.armed ?? true);
+      if (script === IDLE_BUTTON_SCRIPT) return Promise.resolve(idlePolls++ < 2 ? null : { x: 30, y: 40 });
       if (script === "/*locate*/") return Promise.resolve(scenario.locate ? scenario.locate() : { x: 10, y: 20 });
       if (script === "/*done*/") return Promise.resolve(scenario.done ? scenario.done(donePolls++) : true);
       if (script === "/*annotate*/") {
@@ -186,12 +201,6 @@ export function makeFakeBrowser(scenario: FakeScenario = {}): FakeBrowser {
     },
     addCookies: (cookies) => {
       fake.addedCookies += cookies.length;
-      return Promise.resolve();
-    },
-    route: (_pattern: string, handler: (route: RouteLike) => unknown) => {
-      // Exercise the handler once with a blocked and an allowed resource.
-      handler({ request: () => ({ resourceType: () => "image" }), abort: async () => {}, continue: async () => {} });
-      handler({ request: () => ({ resourceType: () => "document" }), abort: async () => {}, continue: async () => {} });
       return Promise.resolve();
     },
     on: (_event: "close", listener: () => void) => {

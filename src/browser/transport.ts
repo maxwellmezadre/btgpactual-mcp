@@ -1,12 +1,17 @@
-import { ACCOUNT_SELECTION, isLoginUrl } from "../btg/routes.js";
+import { isReadPost } from "../btg/paths.js";
+import { ACCOUNT_SELECTION, KEEP_ALIVE_PATH, isLoginUrl } from "../btg/routes.js";
 import type { Config } from "../config.js";
-import { AuthError, BankingRenderError, HttpError } from "../core/errors.js";
+import { AuthError, BankingRenderError, CaptchaError, HttpError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
+import { renewed } from "../session/snapshot.js";
 import type { SessionData, SessionStore } from "../session/store.js";
 import {
+  APP_PATCH_SCRIPT,
   CAPTURE_SCRIPT,
   DUMP_STORAGE_SCRIPT,
   EXTRACT_SCRIPT,
+  IDLE_BUTTON_SCRIPT,
+  IDLE_OPEN_SCRIPT,
   READ_CAPTURE_SCRIPT,
   apiFetchScript,
   hasRequiredHeaders,
@@ -22,7 +27,6 @@ import type {
   LaunchBrowser,
   PageLike,
   RenderResult,
-  RouteLike,
 } from "./types.js";
 
 // Why a browser at all: the BTG app guards both API channels with a live,
@@ -41,7 +45,6 @@ const WARMUP_POLL_MS = 400;
  */
 const ACCOUNT_GRACE_MS = 6_000;
 const DEFAULT_IDLE_MS = 5 * 60_000;
-const BLOCKED_RESOURCES = new Set(["image", "font", "media"]);
 
 export type RenderOptions = {
   /** CSS selector that proves the screen finished rendering its rows. */
@@ -68,6 +71,8 @@ export type InteractOptions = {
 export type Bridge = {
   /** Replays an investments GET and returns the raw response. */
   apiGet(path: string): Promise<ApiResult>;
+  /** Same, for the few reports that take their filter in a POST body; any other path is refused (`isReadPost`). */
+  apiPost(path: string, body: unknown): Promise<ApiResult>;
   /** Navigates a banking screen and returns inert rendered HTML. */
   render(path: string, opts: RenderOptions): Promise<RenderResult>;
   /**
@@ -75,6 +80,12 @@ export type Bridge = {
    * the screen to confirm the change, and returns the new inert HTML.
    */
   interact(opts: InteractOptions): Promise<RenderResult>;
+  /**
+   * Extends the session by pressing the app's own "Continuar conectado"; use alone does not. Each press
+   * is worth about 20 minutes (RENEWAL_MS), and presses stop working some hours after the login: see
+   * "Autenticação" in docs/INTERNAL-API.md.
+   */
+  keepAlive(): Promise<void>;
   /** The investment account number discovered at warm-up (or configured). */
   account(): string | null;
   /** True once a browser is up; `doctor`/`auth_status` report it without launching one. */
@@ -179,10 +190,8 @@ export function createBridge(opts: BridgeOptions): Bridge {
       // headers. Both must be in place before the SPA boots, hence addInitScript.
       await context.addInitScript(restoreScript(data));
       await context.addInitScript(CAPTURE_SCRIPT);
+      await context.addInitScript(APP_PATCH_SCRIPT);
       if (data.cookies?.length) await context.addCookies?.(data.cookies);
-      await context.route?.("**/*", (route: RouteLike) =>
-        BLOCKED_RESOURCES.has(route.request().resourceType()) ? route.abort() : route.continue(),
-      );
       const fresh = await context.newPage();
       page = fresh;
       return fresh;
@@ -190,6 +199,28 @@ export function createBridge(opts: BridgeOptions): Bridge {
       await close();
       throw error;
     }
+  }
+
+  /** Opens a page of the app. The firewall refuses with a 403 of its own; the app's pages never do. */
+  async function open(current: PageLike, url: string): Promise<void> {
+    let response: { status(): number } | null;
+    try {
+      response = await current.goto(url, { waitUntil: "domcontentloaded", timeout: config.pageTimeoutMs });
+    } catch (error) {
+      throw new HttpError(0, `Falha ao abrir ${url}: ${(error as Error).message}`);
+    }
+    if (response?.status() === 403) throw await blocked(url);
+  }
+
+  async function blocked(url: string): Promise<CaptchaError> {
+    await close();
+    return new CaptchaError(`O firewall do BTG recusou ${url}.`);
+  }
+
+  /** The session on disk, or null when the user logged in again meanwhile: never write over that. */
+  function savedByThisLogin(): SessionData | null {
+    const saved = opts.session.load();
+    return saved && data && saved.storage._a === data.storage._a ? saved : null;
   }
 
   /** Mirror a refreshed session back to disk so a later cold start restores it. */
@@ -208,9 +239,8 @@ export function createBridge(opts: BridgeOptions): Bridge {
         savedAt: now(),
         ...(account ? { account } : {}),
       };
-      if (JSON.stringify(next.storage) === JSON.stringify(data.storage) && next.account === data.account) {
-        return;
-      }
+      if (Bun.deepEquals(next.storage, data.storage) && next.account === data.account) return;
+      if (!savedByThisLogin()) return;
       data = next;
       opts.session.save(next);
     } catch (error) {
@@ -222,14 +252,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
   async function warmUp(): Promise<void> {
     if (warmed) return;
     const current = await ensurePage();
-    try {
-      await current.goto(`${config.baseUrl}/`, {
-        waitUntil: "domcontentloaded",
-        timeout: config.pageTimeoutMs,
-      });
-    } catch (error) {
-      throw new HttpError(0, `Falha ao abrir o app BTG: ${(error as Error).message}`);
-    }
+    await open(current, `${config.baseUrl}/`);
     const deadline = now() + config.renderTimeoutMs;
     let accountDeadline: number | null = null;
     for (;;) {
@@ -262,13 +285,23 @@ export function createBridge(opts: BridgeOptions): Bridge {
     touch();
   }
 
-  async function apiGet(path: string): Promise<ApiResult> {
+  async function api(path: string, payload?: unknown): Promise<ApiResult> {
+    if (payload !== undefined && !isReadPost(path)) throw new Error(`POST recusado em ${path}: não é um relatório de leitura.`);
     await warmUp();
     const current = page as PageLike;
     const url = new URL(path, config.baseUrl).toString();
-    const result = (await current.evaluate(apiFetchScript(url, headers))) as ApiResult;
-    if (result.status === 401 || result.status === 403) {
-      throw await authFailure(`O BTG respondeu ${result.status} em ${path}.`);
+    let result: ApiResult;
+    try {
+      result = (await current.evaluate(apiFetchScript(url, headers, payload))) as ApiResult;
+    } catch (error) {
+      throw new HttpError(0, `Falha de rede em ${path}: ${(error as Error).message}`);
+    }
+    if (result.status === 403 && result.body.trimStart().startsWith("<")) throw await blocked(path);
+    if (result.status === 401) throw await authFailure(`O BTG respondeu 401 em ${path}.`);
+    if (result.status === 403) {
+      // Not a verdict: seen once in a session that was fine two minutes later. A fresh page tries again.
+      log.warn(`403 from the API on ${path}: ${result.body.slice(0, 200)}`);
+      await close();
     }
     if (result.status >= 400) {
       throw new HttpError(result.status, `BTG respondeu HTTP ${result.status} em ${path}.`);
@@ -280,17 +313,12 @@ export function createBridge(opts: BridgeOptions): Bridge {
   async function render(path: string, options: RenderOptions): Promise<RenderResult> {
     const current = await ensurePage();
     const url = new URL(path, config.baseUrl).toString();
-    try {
-      await current.goto(url, { waitUntil: "domcontentloaded", timeout: config.pageTimeoutMs });
-    } catch (error) {
-      throw new HttpError(0, `Falha ao abrir ${url}: ${(error as Error).message}`);
-    }
-    if (landedOnLogin(current.url())) {
-      throw await authFailure(`O BTG pediu login ao abrir ${path}.`);
-    }
+    await open(current, url);
     const script = readyScript(options.readySelector);
     const deadline = now() + config.renderTimeoutMs;
     for (;;) {
+      // Checked on every poll: with the session over, the app loads first and redirects later.
+      if (landedOnLogin(current.url())) throw await authFailure(`O BTG pediu login ao abrir ${path}.`);
       const state = (await current.evaluate(script)) as { ready: boolean };
       if (state?.ready) break;
       if (now() >= deadline) {
@@ -336,10 +364,46 @@ export function createBridge(opts: BridgeOptions): Bridge {
     return result;
   }
 
+  async function keepAlive(): Promise<void> {
+    await warmUp();
+    const current = page as PageLike;
+    try {
+      if (!current.mouse || !current.waitForResponse) throw new BankingRenderError("O navegador não expõe o mouse.");
+      if ((await current.evaluate(IDLE_OPEN_SCRIPT)) !== true) {
+        throw new BankingRenderError("O app do BTG não armou o aviso de inatividade.");
+      }
+      const button = async () => (await current.evaluate(IDLE_BUTTON_SCRIPT)) as { x: number; y: number } | null;
+      const deadline = now() + config.renderTimeoutMs;
+      let point = await button();
+      while (!point) {
+        if (now() >= deadline) throw new BankingRenderError('O botão "Continuar conectado" não apareceu.');
+        await sleep(WARMUP_POLL_MS);
+        point = await button();
+      }
+      const [response] = await Promise.all([
+        current.waitForResponse((r) => r.url().includes(KEEP_ALIVE_PATH), { timeout: config.renderTimeoutMs }).catch((error: Error) => {
+          throw new HttpError(0, `O BTG não respondeu à renovação da sessão: ${error.message}`);
+        }),
+        current.mouse.click(point.x, point.y),
+      ]);
+      const status = response.status();
+      if (status === 401 || status === 403) throw new AuthError(`O BTG respondeu ${status} à renovação da sessão.`);
+      if (status !== 200) throw new HttpError(status, `BTG respondeu HTTP ${status} à renovação da sessão.`);
+      const saved = savedByThisLogin();
+      if (saved) opts.session.save(renewed(saved, now()));
+    } finally {
+      // Once the dialog opened, this page is a trap: the app stores a broken deadline
+      // after the renewal and, five minutes later, logs the session out for real.
+      await close();
+    }
+  }
+
   return {
-    apiGet,
+    apiGet: (path) => api(path),
+    apiPost: api,
     render,
     interact,
+    keepAlive,
     account: () => account,
     running: () => context !== null,
     close,

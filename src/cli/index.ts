@@ -3,6 +3,8 @@ import { loadConfig } from "../config.js";
 import { type Ctx, createContext } from "../context.js";
 import { type ToolDef, compactObject, runTool } from "../tools/define.js";
 import { activeTools, allTools } from "../tools/registry.js";
+import { parseSession } from "../session/store.js";
+import { runWatch } from "../session/watch.js";
 
 // The CLI is a thin argv -> tool-args mapper. Every command goes through the
 // same `runTool` the MCP server uses, and both resolve from the same registry,
@@ -90,6 +92,12 @@ const tables: Record<string, (result: unknown) => string> = {
     printTable((r as R).lines, [["fatura", (l: R) => l.invoiceMonth], ["data", (l: R) => l.date], ["estabelecimento", (l: R) => l.merchant], ["parcela", (l: R) => l.installment], ["portador", (l: R) => l.holderName ?? l.holder], ["valor", (l: R) => l.amount]]),
   investments_position: (r) =>
     printTable((r as R).positions ?? (r as R).classes, [["classe", (p: R) => p.class ?? p.name], ["produto", (p: R) => p.name], ["bruto", (p: R) => p.grossValue ?? p.value], ["investido", (p: R) => p.invested], ["ganho", (p: R) => p.gain], ["%", (p: R) => p.yieldPercent ?? p.accumulatedYieldPercent]]),
+  investments_statement: (r) =>
+    `${printTable((r as R).entries, [["data", (e: R) => e.date], ["descrição", (e: R) => e.description], ["valor", (e: R) => e.amount], ["saldo", (e: R) => e.balance]])}\nentradas ${(r as R).totals.in} | saídas ${(r as R).totals.out} | saldo ${(r as R).balance}`,
+  investments_trades: (r) =>
+    `${printTable((r as R).trades, [["data", (t: R) => t.date], ["operação", (t: R) => t.operation], ["ativo", (t: R) => t.asset], ["quantidade", (t: R) => t.quantity], ["preço", (t: R) => t.unitPrice], ["bruto", (t: R) => t.gross], ["custos", (t: R) => t.costs], ["líquido", (t: R) => t.net], ["status", (t: R) => t.status]])}\ncomprado ${(r as R).totals.bought} | vendido ${(r as R).totals.sold} | custos ${(r as R).totals.costs}${((r as R).warnings ?? []).map((w: string) => `\naviso: ${w}`).join("")}`,
+  investments_earnings: (r) =>
+    printTable((r as R).earnings, [["pagamento", (e: R) => e.paymentDate], ["tipo", (e: R) => e.type], ["status", (e: R) => e.status], ["ativo", (e: R) => e.name ?? e.asset], ["líquido", (e: R) => e.net], ["IR", (e: R) => e.incomeTax]]),
   spending_summary: (r) =>
     `${printTable((r as R).groups, [["grupo", (g: R) => g.key], ["compras", (g: R) => g.purchases], ["gasto", (g: R) => g.spent], ["estornos", (g: R) => g.refunds], ["líquido", (g: R) => g.net]])}\ntotal gasto ${(r as R).totals.spent} | líquido ${(r as R).totals.net}`,
 };
@@ -114,6 +122,7 @@ async function syncLoop(args: Record<string, unknown>, asJson: boolean): Promise
         if (result.done || round > 5) break;
       }
       const final: R = { ...result, steps };
+      if (final.mode === "queued") process.stderr.write("O watch está rodando e vai ler tudo agora. Acompanhe com `btgpactual status`.\n");
       await write(asJson ? JSON.stringify(final, null, 2) : `cache: ${JSON.stringify(final.stats)}`);
       if (steps.some((s) => !s.ok)) process.exitCode = 1;
     });
@@ -145,6 +154,14 @@ export async function runCli(argv: string[], version: string): Promise<void> {
     .option("--timeout <s>", "Tempo máximo esperando o login, em segundos", num)
     .action((o) => run("login", { attach: o.attach, endpoint: o.endpoint, fresh: o.fresh, timeout_seconds: o.timeout }));
 
+  program.command("import-session", { hidden: true }).description("Recebe pela entrada padrão a sessão que o `login` de outro computador salvou")
+    .action(async () => {
+      await withContext(async (ctx) => {
+        resolveTool(ctx.config.readOnly, "login");
+        ctx.session.save(parseSession(await Bun.stdin.text()));
+      }).catch((error) => program.error((error as Error).message));
+    });
+
   program.command("doctor").description("Diagnóstico por camada (sem rede; --deep testa o BTG ao vivo)")
     .option("--deep", "Gasta 1 requisição + 1 tela", false)
     .action((o) => run("doctor", { deep: o.deep }));
@@ -152,8 +169,18 @@ export async function runCli(argv: string[], version: string): Promise<void> {
   program.command("sync").description("Baixa saldos, carteira, faturas e extrato para o cache (repete as fases até terminar)")
     .option("--parts <p>", "all | investments | banking")
     .option("--reparse", "Reprocessa o cache sem rede", false)
-    .option("--period-days <n>", "Dias do extrato da conta investimento", num)
-    .action((o) => syncLoop({ parts: o.parts, reparse: o.reparse, period_days: o.periodDays }, json()));
+    .action((o) => syncLoop({ parts: o.parts, reparse: o.reparse }, json()));
+
+  program.command("watch").description("Fica rodando: renova a sessão antes de vencer e sincroniza de tempos em tempos")
+    .option("--every <min>", "Minutos entre renovações (cada uma vale cerca de 20)", num, 10)
+    .option("--full-every <h>", "Horas entre syncs completos; nas outras rodadas lê só saldos, limites e investimentos", num, 6)
+    .action(async (o) => {
+      if (!(o.every >= 5 && o.every <= 15) || !(o.fullEvery > 0)) program.error("--every vai de 5 a 15 minutos e --full-every é maior que 0");
+      await withContext(async (ctx) => {
+        resolveTool(ctx.config.readOnly, "sync");
+        await runWatch(ctx, { everyMs: o.every * 60_000, fullEveryMs: o.fullEvery * 3_600_000 });
+      }).catch((error) => program.error((error as Error).message));
+    });
 
   program.command("balance").description("Saldo da conta corrente e da conta investimento")
     .action(() => run("account_balance", {}));
@@ -179,10 +206,27 @@ export async function runCli(argv: string[], version: string): Promise<void> {
 
   program.command("positions").description("Carteira de investimentos por classe e produto")
     .option("--class <c>", "RV | RF | CRY ou nome").option("--no-products", "Só as classes")
-    .action((o) => run("investments_position", { asset_class: o.class, include_products: o.products }));
+    .option("--month <m>", "Como estava no fim do mês YYYY-MM")
+    .action((o) => run("investments_position", { asset_class: o.class, include_products: o.products, month: o.month }));
 
-  program.command("inv-statement").description("Extrato da conta investimento e lançamentos futuros")
-    .action(() => run("investments_statement", {}));
+  program.command("inv-statement").description("Extrato da conta investimento desde a abertura e lançamentos futuros")
+    .option("--from <d>", "YYYY-MM-DD").option("--to <d>", "YYYY-MM-DD").option("--query <q>", "Busca na descrição")
+    .option("--direction <d>", "in | out").option("--limit <n>", "Máximo", num).option("--offset <n>", "Pular", num)
+    .action((o) => run("investments_statement", { from: o.from, to: o.to, query: o.query, direction: o.direction, limit: o.limit, offset: o.offset }));
+
+  program.command("trades").description("Compras, vendas, aplicações e resgates de investimentos")
+    .option("--from <d>", "YYYY-MM-DD").option("--to <d>", "YYYY-MM-DD").option("--asset <a>", "Ativo, produto ou emissor")
+    .option("--side <s>", "buy | sell").option("--limit <n>", "Máximo", num).option("--offset <n>", "Pular", num)
+    .action((o) => run("investments_trades", { from: o.from, to: o.to, asset: o.asset, side: o.side, limit: o.limit, offset: o.offset }));
+
+  program.command("performance").description("Evolução dos investimentos mês a mês e rentabilidade por classe")
+    .option("--from <d>", "YYYY-MM-DD").option("--to <d>", "YYYY-MM-DD").option("--class <c>", "Detalha uma classe: RV | RF | CRY ou nome")
+    .option("--asset <t>", "Detalha um ativo de bolsa").option("--daily", "Com --asset: dia a dia")
+    .action((o) => run("investments_performance", { from: o.from, to: o.to, asset_class: o.class, asset: o.asset, daily: o.daily }));
+
+  program.command("earnings").description("Proventos recebidos e previstos (dividendos, juros, cupons, amortizações)")
+    .option("--from <d>", "YYYY-MM-DD").option("--to <d>", "YYYY-MM-DD").option("--asset <a>", "Ativo, nome ou emissor")
+    .action((o) => run("investments_earnings", { from: o.from, to: o.to, asset: o.asset }));
 
   program.command("open-finance").description("Patrimônio em outras instituições (Open Finance)")
     .action(() => run("open_finance_summary", {}));
@@ -194,7 +238,7 @@ export async function runCli(argv: string[], version: string): Promise<void> {
     .action((o) => run("spending_summary", { group_by: o.by, month: o.month, holder: o.holder, from: o.from, to: o.to, limit: o.limit }));
 
   program.command("export").description("Exporta o cache para CSV ou JSON em BTG_EXPORT_DIR")
-    .requiredOption("--scope <s>", "invoice_lines | statement | positions")
+    .requiredOption("--scope <s>", "invoice_lines | statement | positions | trades | investment_statement")
     .requiredOption("--format <f>", "csv | json").option("--filename <f>", "Nome do arquivo")
     .action((o) => run("export", { scope: o.scope, format: o.format, filename: o.filename }));
 

@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import { runAttachLogin } from "../session/attach.js";
 import { runLogin } from "../session/login.js";
+import { remoteHost, sendSession } from "../remote.js";
 import { defineTool } from "./define.js";
 
 // Saves the BTG session. The human always does the login (password,
@@ -36,10 +37,15 @@ export const login = defineTool({
     // The reading browser still holds the old session (and the profile the
     // login check needs); the next read must start from the new one.
     await ctx.client().close();
-    if (args.attach) return runAttachLogin(ctx, args.endpoint ? { endpoint: args.endpoint } : {});
-    return runLogin(ctx, {
-      ...(args.timeout_seconds ? { timeoutMs: args.timeout_seconds * 1000 } : {}),
-      ...(args.fresh ? { fresh: true } : {}),
-    });
+    const result = args.attach
+      ? await runAttachLogin(ctx, args.endpoint ? { endpoint: args.endpoint } : {})
+      : await runLogin(ctx, {
+          ...(args.timeout_seconds ? { timeoutMs: args.timeout_seconds * 1000 } : {}),
+          ...(args.fresh ? { fresh: true } : {}),
+        });
+    const host = remoteHost(ctx.config.configDir);
+    if (!host) return result;
+    await sendSession(host, ctx.session);
+    return { ...result, sentTo: host };
   },
 });

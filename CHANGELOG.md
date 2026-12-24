@@ -6,8 +6,64 @@ Todas as mudanças relevantes deste projeto ficam aqui. O formato segue o
 
 ## [Unreleased]
 
+### Fixed
+
+- Fatura completa: o BTG passou a mandar o id da fatura como texto e a própria
+  página dele parou de carregar ("A página da fatura completa não disse o mês").
+- Fatura paga que só tinha sido lida antes do pagamento volta a ser lida, e
+  ganha o valor pago.
+- Fatura paga que saiu do gráfico não perde mais o portador (titular ou
+  adicional) quando é relida ou no `sync --reparse`.
+- `sync --reparse` mantém a data da captura: antes, dado velho aparecia como
+  recém-lido em `asOf`. Também não traz de volta linhas de um extrato antigo.
+- Bloqueio do firewall do BTG aciona a pausa de 30 minutos; antes parecia
+  sessão expirada e pedia login.
+- Sessão que vence no meio do `sync` para na hora com o motivo certo, em vez de
+  três tentativas em cada tela.
+- O perfil do navegador de leitura não guarda mais a sessão em claro no disco
+  (`Session Storage`), nem cresce a cada leitura.
+- Queda de rede numa chamada de investimentos é tentada de novo.
+- Um navegador aberto antes de um novo `login` não grava mais a sessão antiga
+  por cima da nova.
+- `doctor` acusa sessão vencida e qualquer tela lida por um parser antigo;
+  `auth_status` diz se o navegador está aberto agora.
+
+- Extrato da conta investimento: as linhas saíam sem data e só dos últimos 30
+  dias. Agora vêm com data e saldo, desde a abertura da conta.
+- Um 403 isolado da API de investimentos não é mais tratado como sessão caída.
+- O binário único só abria o navegador na máquina em que foi compilado: o
+  Playwright procurava os arquivos dele no caminho de lá.
+
+### Changed
+
+- `investments_statement` filtra por período, texto e direção, e soma o que
+  filtrou; `statement` deu lugar a `balance`, `coverage` e `totals`.
+- `sync` mais rápido: o app do BTG fica no cache do Chrome entre as telas, mês
+  pago já lido não é clicado de novo e as faturas abrem direto pelo id.
+- Limite por tela de 20 para 40 s: desistir cedo saía mais caro que esperar.
+
+### Removed
+
+- `BTG_COMPACT`, que não tinha efeito.
+- `period_days` / `--period-days`: o extrato vem sempre inteiro.
+
 ### Added
 
+- Histórico completo dos investimentos: `investments_trades` (compras, vendas,
+  aplicações e resgates, com preço e custos), `investments_performance`
+  (evolução mês a mês, rentabilidade por classe contra os índices, histórico de
+  um ativo) e `investments_earnings` (dividendos, cupons, amortizações).
+- `investments_position` com `month`: a carteira no fim de um mês passado.
+- `export` de `trades` e `investment_statement`.
+- `watch`: renova a sessão pelo "Continuar conectado" do próprio app e sincroniza
+  de tempos em tempos, até o banco encerrar a sessão, cerca de duas horas depois
+  do login.
+- `auth_status` mostra `expiresAt` e o que o `watch` está fazendo.
+- `sync` com o `watch` rodando pede a leitura completa a ele e volta na hora
+  (`mode: "queued"`), em vez de abrir um segundo navegador na mesma sessão.
+- `deploy/vps`: instala o `watch` num servidor Linux, com o MCP num socket Unix.
+  O arquivo `remote` faz o `btgpactual` do computador responder pelo servidor, e
+  o `login` entrega a sessão a ele ([docs/VPS.md](docs/VPS.md)).
 - `login` numa aba do Ardia quando ele é o navegador padrão do macOS.
   `BTG_LOGIN_BROWSER=chrome` mantém a janela do Chrome.
 - Histórico de faturas: o `sync` ganhou a fase `history`, que lê a página

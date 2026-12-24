@@ -14,3 +14,6 @@ export function isLoginUrl(url: string, origin: string): boolean {
   if (!url.startsWith(origin)) return true;
   return LOGIN_URL_HINTS.some((hint) => url.includes(hint));
 }
+
+/** What the app calls when the human presses "Continuar conectado" (`/fidc` is added for some accounts). */
+export const KEEP_ALIVE_PATH = "/banking/api/auth/v1/keep-alive";

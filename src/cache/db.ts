@@ -8,8 +8,6 @@ import { openDatabase } from "../core/sqlite.js";
 //   - every source keeps its raw payload (JSON or rendered HTML), so a fixed
 //     parser re-runs over it with zero network (`sync --reparse`).
 
-export const SCHEMA_VERSION = 3;
-
 /** Ordered and append-only: a released migration is never edited. */
 export const MIGRATIONS: string[] = [
   `

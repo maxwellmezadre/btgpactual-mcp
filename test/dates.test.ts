@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { monthKey, parsePtBrDate } from "../src/domain/dates.js";
+import { parsePtBrDate } from "../src/domain/dates.js";
 
 const now = new Date(Date.UTC(2026, 9, 2)); // 2026-10-02
 
@@ -25,9 +25,6 @@ describe("dates", () => {
   test("garbage -> undefined", () => {
     expect(parsePtBrDate("saldo do dia", now)).toBeUndefined();
     expect(parsePtBrDate("", now)).toBeUndefined();
-  });
-  test("monthKey", () => {
-    expect(monthKey("2026-08-07")).toBe("2026-08");
   });
 });
 

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { priceForeignLines } from "../src/cache/history.js";
+import { parseFullInvoice } from "../src/btg/banking/invoice-details.js";
+import { ingestFullInvoice, priceForeignLines } from "../src/cache/history.js";
 import { clickOrder, runSync } from "../src/cache/sync.js";
 import { AuthError, BankingRenderError } from "../src/core/errors.js";
-import { HTML_BY_ROUTE, wireSync as wire } from "./wire.js";
+import type { CardsScreen, InvoiceMonth } from "../src/domain/types.js";
+import { HTML_BY_ROUTE, fullInvoiceHtml, wireSync as wire } from "./wire.js";
 
 describe("sync", () => {
   test("live: both channels land in the cache", async () => {
@@ -14,6 +16,13 @@ describe("sync", () => {
       ["allocation", true],
       ["investment_statement", true],
       ["future", true],
+      ["performance", true],
+      ["operations", true],
+      ["earnings", true],
+      ["evolution", true],
+      ["position_history", true],
+      ["trades:ETFA11", true],
+      ["trades:ETFB11", true],
       ["cards_screen", true],
       ["cards_month:2026-09", true],
       ["cards_month:2026-10", true],
@@ -115,6 +124,14 @@ describe("sync", () => {
     expect(names).not.toContain("LOJA OMEGA");
   });
 
+  test("a shorter statement drops the pages an older one left, so a reparse cannot revive them", async () => {
+    const { ctx } = wire();
+    const repo = ctx.cache();
+    for (const page of [1, 2, 12]) repo.putSnapshot(`statement_page:${page}`, {}, "<html></html>");
+    await runSync(ctx);
+    expect(repo.listSnapshotKinds("statement_page:")).toEqual(["statement_page:1"]);
+  });
+
   test("a walk that stops halfway drops nothing", async () => {
     const stops = { value: false };
     const { ctx } = wire({}, { statementPages: 2, statementStops: stops });
@@ -146,6 +163,20 @@ describe("sync", () => {
     expect(report.steps.map((s) => s.step)).toContain("cards_month:2026-10");
     expect(calls).toEqual({ api: [], render: [], interact: [] });
     expect(report.stats).toMatchObject({ invoiceLines: 7, statementEntries: 4 });
+  });
+
+  test("reparse keeps the capture time: old data never looks fresh", async () => {
+    const { ctx } = wire();
+    await runSync(ctx);
+    const repo = ctx.cache();
+    const captured = "2026-09-30T12:00:00.000Z";
+    const kinds = repo.listSnapshotKinds("");
+    for (const kind of kinds) {
+      const snap = repo.getSnapshot<unknown>(kind);
+      repo.putSnapshot(kind, snap?.data, snap?.raw ?? null, captured);
+    }
+    await runSync(ctx, { reparse: true });
+    expect(new Set(repo.listSnapshotKinds("").map((kind) => repo.getSnapshot(kind)?.capturedAt))).toEqual(new Set([captured]));
   });
 });
 
@@ -185,11 +216,60 @@ describe("invoice history (full invoice page)", () => {
     calls.interact.length = 0;
     const report = await runSync(ctx);
     expect(report.steps.filter((s) => s.step.startsWith("invoice_")).map((s) => s.step)).toEqual([
-      "invoice_full",
       "invoice_full:2026-11",
+      "invoice_full:2026-10",
     ]);
-    expect(calls.interact).not.toContain("o seletor de faturas");
-    expect(calls.render.filter((p) => p.includes("fatura-completa"))).toEqual(["/cartoes/fatura-completa/1001"]);
+    // The ids are already known: straight to the pages, without going through /cartoes again.
+    expect(calls.interact).not.toContain("a fatura completa");
+    expect(calls.render).toEqual(["/cartoes", "/cartoes/fatura-completa/1001", "/cartoes/fatura-completa/1000", "/conta-corrente"]);
+  });
+
+  test("ids that stop matching are forgotten: the sync after goes back to the app's link", async () => {
+    const opts = { firstMonth: "2026-07", fullIdShift: 0 };
+    const { ctx, calls } = wire({}, opts);
+    await runSync(ctx);
+    opts.fullIdShift = 5;
+    expect((await runSync(ctx)).steps.filter((s) => !s.ok).map((s) => s.step)).toEqual(["invoice_full:2026-11"]);
+    opts.fullIdShift = 0;
+    calls.interact.length = 0;
+    expect((await runSync(ctx)).steps.every((s) => s.ok)).toBe(true);
+    expect(calls.interact).toContain("a fatura completa");
+  });
+
+  test("a paid month is clicked once: it does not change again", async () => {
+    const { ctx, calls } = wire();
+    await runSync(ctx);
+    expect(calls.interact).toContain("a fatura de Set");
+    calls.interact.length = 0;
+    await runSync(ctx);
+    expect(calls.interact.filter((c) => c.startsWith("a fatura de"))).toEqual(["a fatura de Nov", "a fatura de Out", "a fatura de Jan/2027"]);
+  });
+
+  test("a month that left the chart keeps titular x adicional", async () => {
+    const { ctx } = wire({}, { firstMonth: "2026-07" });
+    await runSync(ctx);
+    const repo = ctx.cache();
+    // October was read already paid, and then the chart moved on.
+    const month = repo.getSnapshot<CardsScreen>("cards_month:2026-10");
+    const paid = (m: InvoiceMonth): InvoiceMonth => (m.month === "2026-10" ? { ...m, status: "paid" } : m);
+    repo.putSnapshot("cards_month:2026-10", { ...month!.data, months: month!.data.months.map(paid) }, null);
+    const raw = { statementId: "1000", pages: [fullInvoiceHtml("2026-10")] };
+    ingestFullInvoice(repo, raw, new Set(), "2026-10");
+    const holders = () => repo.listInvoiceLines({ month: "2026-10" }).rows.map((l) => l.holder);
+    expect(holders()).toContain("adicional");
+    expect(holders()).not.toContain("desconhecido");
+  });
+
+  test("a paid invoice last read before the payment is read again", async () => {
+    const { ctx, calls } = wire({}, { firstMonth: "2026-07" });
+    await runSync(ctx);
+    const repo = ctx.cache();
+    const read = parseFullInvoice(fullInvoiceHtml("2026-08"));
+    repo.upsertInvoiceDetails({ ...read, month: "2026-08", paidCents: null }, "998");
+    calls.render.length = 0;
+    const report = await runSync(ctx);
+    expect(report.steps.map((s) => s.step)).toContain("invoice_full:2026-08");
+    expect(repo.listInvoices().find((i) => i.month === "2026-08")?.paid_cents).toBe(123456);
   });
 
   test("an id that shows another month stops the walk: nothing filed, nothing else tried", async () => {
@@ -282,7 +362,9 @@ describe("chunked sync", () => {
   test("a zero budget runs one phase per call and resumes where it stopped", async () => {
     const { ctx, calls } = wire();
     const first = await runSync(ctx, { budgetMs: 0 });
-    expect([first.done, first.next]).toEqual([false, "cards"]);
+    expect([first.done, first.next]).toEqual([false, "investment_history"]);
+    const history = await runSync(ctx, { budgetMs: 0 });
+    expect([history.done, history.next]).toEqual([false, "cards"]);
     expect(calls.render).toEqual([]);
     const second = await runSync(ctx, { budgetMs: 0 });
     expect([second.done, second.next]).toEqual([false, "history"]);

@@ -6,7 +6,7 @@ import {
   BALANCE_SUMMARY,
   FUTURE,
   HOME,
-  accountStatement,
+  ACCOUNT_STATEMENT,
   allocationSummary,
 } from "../src/btg/paths.js";
 import { loadConfig } from "../src/config.js";
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
     { name: "balance-detail", kind: "investments", path: BALANCE_DETAIL },
     { name: "future", kind: "investments", path: FUTURE },
     // The aggregator is a POST with a body the app builds; captured in Phase 2.
-    { name: "account-statement-30", kind: "investments", path: accountStatement(30) },
+    { name: "account-statement-30", kind: "investments", path: ACCOUNT_STATEMENT },
   ];
   if (account) {
     plan.push({ name: "allocation-summary", kind: "investments", path: allocationSummary(account) });

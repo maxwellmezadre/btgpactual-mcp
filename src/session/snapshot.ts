@@ -88,3 +88,37 @@ export function sessionSecrets(data: SessionData): string[] {
     ...(data.cookies ?? []).map((cookie) => cookie.value),
   ];
 }
+
+/** How long a login lasts when the app did not record it. */
+const SESSION_MS = 60 * 60_000;
+/**
+ * How long a renewal lasts. The app does not say: it stores the whole answer where a number
+ * should be. Seen on 2026-12-23: renewed at 14:32:17, alive at 14:49, refused at 14:52. It is
+ * also what the investments channel declares for itself (`auth-login/session/keep-alive`).
+ */
+export const RENEWAL_MS = 20 * 60_000;
+
+type Expiry = { time: number; timeFinish: number };
+
+function expiry(data: SessionData): Expiry | null {
+  try {
+    const value = JSON.parse(data.storage._sessionExpire ?? "null") as Expiry | null;
+    return value && value.time > 0 && value.timeFinish > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** When the bank drops this session (unix ms): by the app's record after a login, by `renewed` after that. */
+export const expiresAt = (data: SessionData): number => expiry(data)?.timeFinish ?? data.savedAt + SESSION_MS;
+
+/**
+ * The snapshot after a renewal, with the deadline in the shape the app writes at login. Its idle
+ * timer is the distance between the two dates, so that distance stays the login's.
+ */
+export function renewed(data: SessionData, now: number): SessionData {
+  const time = expiry(data)?.time ?? SESSION_MS;
+  const timeFinish = now + RENEWAL_MS;
+  const _sessionExpire = JSON.stringify({ time, timeFinish, timeModal: timeFinish + time - 5 * 60_000 });
+  return { ...data, storage: { ...data.storage, _sessionExpire }, savedAt: now };
+}

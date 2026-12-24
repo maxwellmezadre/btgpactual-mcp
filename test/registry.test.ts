@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { activeTools, allTools } from "../src/tools/registry.js";
 
 describe("tool registry", () => {
-  test("15 tools, unique snake_case names without a btg_ prefix", () => {
+  test("18 tools, unique snake_case names without a btg_ prefix", () => {
     const names = allTools.map((t) => t.name);
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(18);
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) {
       expect(name).toMatch(/^[a-z]+(_[a-z]+)*$/);
@@ -21,7 +21,7 @@ describe("tool registry", () => {
 
   test("read-only mode drops exactly the tools that write", () => {
     const readOnly = activeTools({ readOnly: true }).map((t) => t.name);
-    expect(readOnly).toHaveLength(12);
+    expect(readOnly).toHaveLength(15);
     expect(allTools.filter((t) => !readOnly.includes(t.name)).map((t) => t.name)).toEqual(["login", "sync", "export"]);
   });
 });
