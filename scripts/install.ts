@@ -75,8 +75,8 @@ async function main(): Promise<void> {
   } else if (dry) {
     ok("bun run build:binary");
   } else {
-    // `bun run build:binary`, not a command of its own: the compile flags live
-    // in package.json only, so the installer cannot drift from them.
+    // `bun run build:binary`, not a command of its own: how to compile lives in
+    // scripts/build-binary.ts only, so the installer cannot drift from it.
     await sh(["bun", "run", "build:binary"]);
     ok(`${NAME} compilado`);
   }
