@@ -88,6 +88,22 @@ describe("login in a tab of Ardia", () => {
     const deps = { findArdia: () => null, probe: async () => true, attach: async () => OK };
     expect((await runLogin(context(), {}, deps)).browser).toBe("reused");
   });
+
+  test("a Linux without a screen refuses to open a window, but reuses a Chrome that answers", async () => {
+    const real = { platform: process.platform, display: process.env.DISPLAY, wayland: process.env.WAYLAND_DISPLAY };
+    const login = (open: boolean) => runLogin(context(), {}, { findArdia: () => null, probe: async () => open, attach: async () => OK });
+    try {
+      Object.defineProperty(process, "platform", { value: "linux" });
+      delete process.env.DISPLAY;
+      delete process.env.WAYLAND_DISPLAY;
+      await expect(login(false)).rejects.toThrow(/não tem tela/);
+      expect((await login(true)).browser).toBe("reused");
+    } finally {
+      Object.defineProperty(process, "platform", { value: real.platform });
+      if (real.display !== undefined) process.env.DISPLAY = real.display;
+      if (real.wayland !== undefined) process.env.WAYLAND_DISPLAY = real.wayland;
+    }
+  });
 });
 
 describe("login browser", () => {
