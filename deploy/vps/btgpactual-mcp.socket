@@ -1,0 +1,16 @@
+# The MCP server for the other services of this machine: connect to the socket
+# and speak MCP, one JSON per line, as with any stdio server. Who may connect is
+# the socket's group; nobody but this service reads the session or the cache.
+[Unit]
+Description=BTG Pactual: servidor MCP (socket)
+
+[Socket]
+ListenStream=/run/btgpactual/mcp.sock
+SocketUser=btgpactual
+SocketGroup=@READERS@
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,4 @@
+#!/bin/sh
+# The command for root (and for SSH): runs as the service user, which owns the session and the cache.
+exec runuser -u btgpactual -- env HOME=/srv/btgpactual/data BTG_CONFIG_DIR=/srv/btgpactual/data \
+  TZ=America/Sao_Paulo /srv/btgpactual/bin/btgpactual "$@"

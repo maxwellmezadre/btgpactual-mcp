@@ -1,0 +1,23 @@
+[Unit]
+Description=BTG Pactual: renova a sessão e atualiza o cache
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=btgpactual
+Group=btgpactual
+Environment=HOME=/srv/btgpactual/data BTG_CONFIG_DIR=/srv/btgpactual/data TZ=America/Sao_Paulo
+ExecStart=/srv/btgpactual/bin/btgpactual watch --full-every 2
+Restart=always
+RestartSec=30
+# With Chrome open the process does not end on SIGTERM; everything it writes is atomic.
+TimeoutStopSec=10
+MemoryMax=2G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/btgpactual/data
+
+[Install]
+WantedBy=multi-user.target

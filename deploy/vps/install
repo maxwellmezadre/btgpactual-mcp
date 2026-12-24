@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Installs or updates btgpactual on a Debian/Ubuntu x64 server and keeps it running there.
+# Run it on your computer; run it again to update. See docs/VPS.md.
+#
+# Usage: deploy/vps/install <ssh-host> [group allowed to use the MCP socket]
+set -euo pipefail
+
+host=${1:?uso: deploy/vps/install <host do SSH> [grupo que pode usar o MCP]}
+readers=${2:-btgpactual}
+cd "$(dirname "$0")/../.."
+
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+bun run build:binary --target=bun-linux-x64 --outfile="$out/btgpactual.bin"
+cp deploy/vps/btgpactual deploy/vps/*.service "$out/"
+sed "s/@READERS@/$readers/" deploy/vps/btgpactual-mcp.socket > "$out/btgpactual-mcp.socket"
+
+tar -C "$out" -cz . | ssh -o BatchMode=yes "$host" '
+set -euo pipefail
+new=$(mktemp -d); trap "rm -rf \"$new\"" EXIT
+tar -xz --no-same-owner -C "$new"
+
+# The real Chrome: the bank refuses anything else. Its package keeps its own apt source.
+if ! command -v google-chrome >/dev/null; then
+  curl -fsS -o "$new/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+  chmod 755 "$new"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$new/chrome.deb" >/dev/null
+fi
+# This browser holds a bank session: it takes its own security updates, where the server has automatic ones.
+if [ -d /etc/apt/apt.conf.d ]; then
+  echo "Unattended-Upgrade::Origins-Pattern { \"origin=Google LLC,suite=stable\"; };" > /etc/apt/apt.conf.d/52btgpactual-chrome
+fi
+
+id btgpactual >/dev/null 2>&1 || useradd --system --home-dir /srv/btgpactual/data --no-create-home --shell /usr/sbin/nologin btgpactual
+install -d -m 755 /srv/btgpactual /srv/btgpactual/bin
+install -d -m 700 -o btgpactual -g btgpactual /srv/btgpactual/data
+# Beside it and renamed: the running service keeps the old file until it restarts.
+install -m 755 "$new/btgpactual.bin" /srv/btgpactual/bin/btgpactual.new
+mv -f /srv/btgpactual/bin/btgpactual.new /srv/btgpactual/bin/btgpactual
+install -m 755 "$new/btgpactual" /usr/local/bin/btgpactual
+install -m 644 "$new"/*.service "$new"/*.socket /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --quiet btgpactual-watch.service btgpactual-mcp.socket
+systemctl restart btgpactual-watch.service btgpactual-mcp.socket
+systemctl is-active btgpactual-watch.service btgpactual-mcp.socket
+'
+echo "Instalado em $host. Para usar o btgpactual deste computador por lá:"
+echo "  echo $host > ~/.config/btgpactual-mcp/remote"
